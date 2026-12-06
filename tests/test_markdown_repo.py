@@ -213,3 +213,27 @@ async def test_perfil_ausente_ou_invalido_usa_padroes_com_aviso(tmp_path: Path) 
     assert res_invalid.profile.silencio_fim == time(8, 0)
     assert res_invalid.profile.briefing_matinal == time(8, 30)  # fallback padrão
     assert any("briefing_matinal" in w.message for w in res_invalid.warnings)
+
+
+@pytest.mark.asyncio
+async def test_bloqueia_pipe_e_quebra_de_linha_em_agenda_e_metas(tmp_vault: Path) -> None:
+    repo = MarkdownRepository(tmp_vault)
+
+    with pytest.raises(ValueError, match=r"\|"):
+        await repo.create_agenda_item(
+            title="Revisar A | B",
+            item_type=ItemType.TAREFA,
+        )
+
+    with pytest.raises(ValueError, match="quebras de linha"):
+        await repo.create_agenda_item(
+            title="Tarefa normal",
+            item_type=ItemType.TAREFA,
+            obs="linha 1\n- [ ] item injetado | tarefa",
+        )
+
+    with pytest.raises(ValueError, match=r"\|"):
+        await repo.upsert_goal(title="Meta A | B")
+
+    with pytest.raises(ValueError, match="quebras de linha"):
+        await repo.upsert_goal(title="Meta válida", progresso="1/3\nquebra")

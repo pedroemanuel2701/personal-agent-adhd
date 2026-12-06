@@ -144,3 +144,61 @@ async def test_desfazer_ultima_acao_e_perfil_readonly(toolkit: AgentToolkit) -> 
     tool_names = {t["name"] for t in toolkit.get_tool_declarations()}
     assert "ler_perfil" in tool_names
     assert not any("perfil" in n and n != "ler_perfil" for n in tool_names)
+
+
+@pytest.mark.asyncio
+async def test_homonimo_pago_e_pendente_prioriza_pendente(toolkit: AgentToolkit) -> None:
+    # Já existe '- [x] Pagar Conta de Luz | 2026-12-05 18:00 | boleto | R$ 145,00 ^m4n5o6'
+    novo = await toolkit.criar_item(
+        title="Pagar Conta de Luz",
+        tipo="boleto",
+        data="2027-01-05",
+        hora="18:00",
+        valor="R$ 150,00",
+    )
+    assert novo["status"] == "ok"
+    novo_id = novo["item"]["block_id"]
+
+    # Buscar por título deve priorizar o pendente sem dar falso 'ambiguous'
+    res = await toolkit.concluir_item(busca="Pagar Conta de Luz")
+    assert res["status"] == "ok"
+    assert res["item"]["block_id"] == novo_id
+
+
+@pytest.mark.asyncio
+async def test_adiar_e_cancelar_recusam_item_ja_concluido_por_block_id(
+    toolkit: AgentToolkit,
+) -> None:
+    # m4n5o6 já está concluído no vault.example/agenda.md
+    res_snooze = await toolkit.adiar_lembrete(block_id="m4n5o6", minutos=30)
+    assert res_snooze["status"] == "invalid_state"
+
+    res_cancel = await toolkit.cancelar_item(block_id="m4n5o6")
+    assert res_cancel["status"] == "invalid_state"
+
+
+@pytest.mark.asyncio
+async def test_adiar_boleto_sem_hora_depois_do_vencimento_sugere_remarcar(
+    toolkit: AgentToolkit,
+) -> None:
+    boleto = await toolkit.criar_item(
+        title="Pagar IPVA",
+        tipo="boleto",
+        data="2026-12-10",
+    )
+    assert boleto["status"] == "ok"
+    bid = boleto["item"]["block_id"]
+
+    # Adiar para 2026-12-12 (após vencimento 2026-12-10) deve pedir remarcação (RF-ITM-09)
+    res_late = await toolkit.adiar_lembrete(
+        block_id=bid,
+        ate_horario="2026-12-12 09:00",
+    )
+    assert res_late["status"] == "needs_reschedule"
+
+    # Adiar para o mesmo dia do vencimento deve funcionar
+    res_ok = await toolkit.adiar_lembrete(
+        block_id=bid,
+        ate_horario="2026-12-10 15:00",
+    )
+    assert res_ok["status"] == "ok"

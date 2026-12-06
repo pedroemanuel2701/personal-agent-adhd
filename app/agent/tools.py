@@ -130,10 +130,10 @@ class AgentToolkit:
         block_id: str | None = None,
         busca: str | None = None,
         only_pending: bool = False,
+        prefer_pending: bool = False,
     ) -> tuple[AgendaItem | None, dict[str, Any] | None]:
         """Localiza um único item com desambiguação obrigatória (RF-ITM-08, RN-05)."""
         now = self.now()
-        pool = [it for it in items if not only_pending or it.status == ItemStatus.PENDENTE]
 
         if block_id:
             clean_id = block_id.lstrip("^").strip().lower()
@@ -142,6 +142,15 @@ class AgentToolkit:
                 return None, {
                     "status": "not_found",
                     "message": f"Nenhum item encontrado com ID '^{clean_id}'.",
+                }
+            if only_pending and found.status != ItemStatus.PENDENTE:
+                return None, {
+                    "status": "invalid_state",
+                    "message": (
+                        f"O item '{found.title}' já está '{found.status.value}' "
+                        "e não pode receber esta ação."
+                    ),
+                    "item": _serialize_item(found, now),
                 }
             return found, None
 
@@ -152,8 +161,26 @@ class AgentToolkit:
             }
 
         query = busca.strip().lower()
-        exact = [it for it in pool if it.title.lower() == query]
-        matches = exact if exact else [it for it in pool if query in it.title.lower()]
+
+        def _find_matches(candidate_pool: list[AgendaItem]) -> list[AgendaItem]:
+            exact = [it for it in candidate_pool if it.title.lower() == query]
+            return exact if exact else [it for it in candidate_pool if query in it.title.lower()]
+
+        pending_pool = [it for it in items if it.status == ItemStatus.PENDENTE]
+
+        if only_pending:
+            pool = pending_pool
+            matches = _find_matches(pool)
+        elif prefer_pending:
+            matches = _find_matches(pending_pool)
+            pool = pending_pool
+            if not matches:
+                # Nenhum pendente casou: busca no histórico (ex.: detectar já concluído no RF-ITM-08)
+                pool = items
+                matches = _find_matches(items)
+        else:
+            pool = items
+            matches = _find_matches(items)
 
         if len(matches) == 1:
             return matches[0], None
@@ -414,7 +441,9 @@ class AgentToolkit:
         """Edita ou remarca um item preservando seu ^block_id (RF-ITM-09, RF-ITM-10)."""
         now = self.now()
         res = await self.markdown_repo.read_agenda(auto_assign_ids=True)
-        target, err = self._resolve_item(res.items, block_id=block_id, busca=busca)
+        target, err = self._resolve_item(
+            res.items, block_id=block_id, busca=busca, prefer_pending=True
+        )
         if err is not None:
             return err
         assert target is not None
@@ -515,7 +544,7 @@ class AgentToolkit:
         now = self.now()
         res = await self.markdown_repo.read_agenda(auto_assign_ids=True)
         target, err = self._resolve_item(
-            res.items, block_id=block_id, busca=busca, only_pending=False
+            res.items, block_id=block_id, busca=busca, prefer_pending=True
         )
         if err is not None:
             return err
@@ -639,6 +668,15 @@ class AgentToolkit:
                 "message": (
                     f"O adiamento ({until_dt.strftime('%d/%m %H:%M')}) cai depois do horário "
                     f"de '{target.title}' ({due_dt.strftime('%d/%m %H:%M')}). "
+                    "Pergunte ao usuário se prefere remarcar o item."
+                ),
+            }
+        if due_dt is None and target.due_date is not None and until_dt.date() > target.due_date:
+            return {
+                "status": "needs_reschedule",
+                "message": (
+                    f"O adiamento ({until_dt.strftime('%d/%m/%Y')}) cai depois da data "
+                    f"de '{target.title}' ({target.due_date.strftime('%d/%m/%Y')}). "
                     "Pergunte ao usuário se prefere remarcar o item."
                 ),
             }

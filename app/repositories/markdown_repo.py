@@ -67,6 +67,27 @@ def generate_block_id(existing_ids: set[str]) -> str:
     raise RuntimeError("Não foi possível gerar um block_id único após 1000 tentativas.")
 
 
+def _validate_inline_text(
+    value: str | None,
+    field_name: str,
+    *,
+    required: bool = False,
+) -> str | None:
+    """Valida campos de texto inline contra quebras de linha e separador '|'."""
+    if value is None:
+        if required:
+            raise ValueError(f"Campo '{field_name}' é obrigatório.")
+        return None
+    if "\n" in value or "\r" in value:
+        raise ValueError(f"Campo '{field_name}' não pode conter quebras de linha.")
+    if "|" in value:
+        raise ValueError(f"Campo '{field_name}' não pode conter o caractere '|'.")
+    cleaned = value.strip()
+    if required and not cleaned:
+        raise ValueError(f"Campo '{field_name}' não pode ficar vazio.")
+    return cleaned or None
+
+
 def _parse_hhmm(raw: str) -> time | None:
     match = _TIME_HHMM_RE.match(raw.strip())
     if not match:
@@ -457,20 +478,27 @@ class MarkdownRepository:
             existing_ids = {it.block_id for it in existing_result.items}
             new_id = generate_block_id(existing_ids)
 
+            clean_title = _validate_inline_text(title, "title", required=True)
+            assert clean_title is not None
+            clean_amount = _validate_inline_text(amount, "valor")
+            clean_local = _validate_inline_text(local, "local")
+            clean_obs = _validate_inline_text(obs, "obs")
+            clean_recorrencia = _validate_inline_text(recorrencia, "recorrencia")
+
             item = AgendaItem(
                 block_id=new_id,
                 status=ItemStatus.PENDENTE,
-                title=title.strip(),
+                title=clean_title,
                 item_type=item_type,
                 due_date=due_date,
                 due_time=due_time,
-                amount=amount.strip() if amount else None,
+                amount=clean_amount,
                 critica=critica,
                 dia_inteiro=dia_inteiro,
                 ignorar_silencio=ignorar_silencio,
-                local=local.strip() if local else None,
-                obs=obs.strip() if obs else None,
-                recorrencia=recorrencia.strip() if recorrencia else None,
+                local=clean_local,
+                obs=clean_obs,
+                recorrencia=clean_recorrencia,
             )
 
             # Revalida contra o próprio parser para garantir aderência estrita ao contrato
@@ -531,7 +559,9 @@ class MarkdownRepository:
             if status is not None:
                 updated.status = status
             if title is not None:
-                updated.title = title.strip()
+                clean_title = _validate_inline_text(title, "title", required=True)
+                assert clean_title is not None
+                updated.title = clean_title
             if item_type is not None:
                 updated.item_type = item_type
             if clear_due_date:
@@ -544,7 +574,7 @@ class MarkdownRepository:
             elif due_time is not None:
                 updated.due_time = due_time
             if amount is not None:
-                updated.amount = amount.strip() or None
+                updated.amount = _validate_inline_text(amount, "valor")
             if critica is not None:
                 updated.critica = critica
             if dia_inteiro is not None:
@@ -554,9 +584,9 @@ class MarkdownRepository:
             if ignorar_silencio is not None:
                 updated.ignorar_silencio = ignorar_silencio
             if local is not None:
-                updated.local = local.strip() or None
+                updated.local = _validate_inline_text(local, "local")
             if obs is not None:
-                updated.obs = obs.strip() or None
+                updated.obs = _validate_inline_text(obs, "obs")
 
             new_line = updated.to_markdown_line()
             _, err_reason, _ = self._parse_agenda_body(
@@ -771,20 +801,24 @@ class MarkdownRepository:
             lines = self._read_lines(self.metas_path)
 
             if block_id is None:
-                if not title or not title.strip():
-                    raise ValueError("Título é obrigatório para criar uma nova meta.")
+                clean_title = _validate_inline_text(title, "title", required=True)
+                assert clean_title is not None
+                clean_periodo = _validate_inline_text(periodo, "periodo")
+                clean_progresso = _validate_inline_text(progresso, "progresso")
+
                 existing_ids = {g.block_id for g in result.goals}
                 new_id = generate_block_id(existing_ids)
                 goal = GoalItem(
                     block_id=new_id,
-                    title=title.strip(),
+                    title=clean_title,
                     status=status or GoalStatus.ATIVA,
-                    periodo=periodo.strip() if periodo else None,
+                    periodo=clean_periodo,
                     prazo=prazo,
-                    progresso=progresso.strip() if progresso else None,
+                    progresso=clean_progresso,
                     principal=bool(principal),
                 )
                 new_line = goal.to_markdown_line()
+                self._validate_goal_markdown_line(new_line)
                 if not lines:
                     lines = ["# Metas", ""]
                 lines.append(new_line)
@@ -801,23 +835,50 @@ class MarkdownRepository:
             previous_line = lines[idx]
             updated = target.model_copy(deep=True)
             if title is not None:
-                updated.title = title.strip()
+                clean_title = _validate_inline_text(title, "title", required=True)
+                assert clean_title is not None
+                updated.title = clean_title
             if status is not None:
                 updated.status = status
             if periodo is not None:
-                updated.periodo = periodo.strip() or None
+                updated.periodo = _validate_inline_text(periodo, "periodo")
             if prazo is not None:
                 updated.prazo = prazo
             if progresso is not None:
-                updated.progresso = progresso.strip() or None
+                updated.progresso = _validate_inline_text(progresso, "progresso")
             if principal is not None:
                 updated.principal = principal
 
             new_line = updated.to_markdown_line()
+            self._validate_goal_markdown_line(new_line)
             lines[idx] = new_line
             updated.raw_line = new_line
             _atomic_write_text(self.metas_path, "\n".join(lines) + "\n")
             return updated, previous_line, new_line, self.detect_sync_conflicts()
+
+    def _validate_goal_markdown_line(self, line: str) -> None:
+        """Revalida uma linha serializada de metas.md antes de gravar em disco."""
+        match_cb = _CHECKBOX_RE.match(line.rstrip())
+        if not match_cb:
+            raise ValueError("Linha de meta inválida: checkbox ausente.")
+        body = match_cb.group(2).strip()
+        m_caret = _TRAILING_CARET_RE.search(body)
+        if not m_caret or not _VALID_BLOCK_ID_RE.match(m_caret.group(1)):
+            raise ValueError("Linha de meta inválida: block_id ausente ou malformado.")
+        body = body[: m_caret.start()].strip()
+        segments = [seg.strip() for seg in body.split("|")]
+        if not segments or not segments[0]:
+            raise ValueError("Linha de meta inválida: título ausente.")
+        for seg in segments[1:]:
+            if not seg:
+                raise ValueError("Linha de meta inválida: segmento vazio.")
+            if seg.lower() == "principal":
+                continue
+            if ":" in seg:
+                k, v = seg.split(":", 1)
+                if k.strip().lower() in {"periodo", "período", "prazo", "status", "progresso"} and v.strip():
+                    continue
+            raise ValueError(f"Linha de meta inválida: segmento não reconhecido '{seg}'.")
 
     # -------------------------------------------------------------------------
     # perfil.md (SOMENTE LEITURA no MVP — RF-PER-02)

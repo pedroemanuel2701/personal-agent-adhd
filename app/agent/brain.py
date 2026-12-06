@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -136,7 +137,8 @@ class AgentBrain:
         client = self._get_client()
         tools = self.toolkit.get_tool_declarations()
 
-        interaction = client.interactions.create(
+        interaction = await asyncio.to_thread(
+            client.interactions.create,
             model=self.settings.gemini_model,
             input=initial_input,
             system_instruction=system_instruction,
@@ -165,7 +167,8 @@ class AgentBrain:
                     }
                 )
 
-            interaction = client.interactions.create(
+            interaction = await asyncio.to_thread(
+                client.interactions.create,
                 model=self.settings.gemini_model,
                 input=tool_results,
                 previous_interaction_id=interaction.id,

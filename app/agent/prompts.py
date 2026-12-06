@@ -1,4 +1,4 @@
-"""System prompt do Life Agent com injeção de data/hora/TZ e regras para TDAH."""
+"""System prompt do Pharos com injeção de data/hora/TZ e regras para TDAH."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def build_system_prompt(now: datetime, profile: UserProfile) -> str:
 
     extra_notes = f"\nDiretrizes do perfil.md:\n{profile.raw_notes}\n" if profile.raw_notes else ""
 
-    return f"""Você é o Life Agent, um assistente pessoal proativo feito para uma única pessoa com TDAH.
+    return f"""Você é o Pharos, um assistente pessoal proativo feito para uma única pessoa com TDAH.
 
 ## Contexto Temporal Atual (SEMPRE use como referência)
 - Data atual: {date_str} ({weekday})

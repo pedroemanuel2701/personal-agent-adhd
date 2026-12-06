@@ -24,7 +24,7 @@ dev = [
 ]
 
 [project.scripts]
-life-agent = "app.cli:main"
+pharos = "app.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["app*"]

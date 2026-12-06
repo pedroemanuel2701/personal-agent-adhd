@@ -1,4 +1,4 @@
-# Life Agent — Assistente Pessoal Proativo (TDAH)
+# Pharos — Assistente Pessoal Proativo (TDAH)
 
 Documentação consolidada de arquitetura e roadmap para um agente pessoal focado em organização de compromissos, horários, boletos e metas, com comunicação ativa via WhatsApp/Telegram e memória legível em Markdown (Obsidian).
 
@@ -273,3 +273,4 @@ personal-agent-adhd/
 | :--- | :--- | :--- | :--- |
 | **Texto + Function Calling** | `"O que eu tenho na minha agenda?"` | `POST /v1/interactions` (`200 OK`) → `tool_call name=listar_itens` → `POST /v1/interactions` (`200 OK`). | **Aprovado:** listou pendentes em ordem cronológica separando itens com hora e sem hora (`RF-ITM-07`), omitiu item já concluído, respondeu em pt-BR curto e com 1 pergunta ao final (`RF-CON-01`). |
 | **Áudio `.ogg` (Opus) pt-BR** | Áudio `.ogg` (codec `libopus`, 16kHz, mono, 24kbps — padrão WhatsApp) com fala em pt-BR: *"O que eu tenho na minha agenda essa semana?"* | `POST /v1/interactions` (`200 OK`) com payload `audio/ogg` nativo → `tool_call name=listar_itens` (filtro semanal) → `POST /v1/interactions` (`200 OK`). | **Aprovado:** áudio compreendido nativamente sem `ffmpeg`, devolveu resumo do que entendeu (`RF-CON-02`) e filtrou apenas os itens da semana corrente. |
+| **Escrita + `/undo` no CLI** | `"Anota consulta oftalmologista na sexta-feira dia 11 de dezembro as 14h"` → `/agenda` → `/undo` → `/agenda` | `POST /v1/interactions` (`200 OK`) → `tool_call name=criar_item` (escrita atômica em `vault/agenda.md` com `^hjw39t`) → reversão via `/undo` validada por `^block_id`. | **Aprovado:** retornou eco exato (`RF-ITM-04`), gravou linha canônica em `agenda.md` (5 → 6 itens) e o `/undo` reverteu com sucesso ao estado original (6 → 5 itens). |

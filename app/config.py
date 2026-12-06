@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     # WhatsApp via Evolution API (Fase 2+)
     evolution_api_url: str = "http://evolution-api:8080"
     evolution_api_key: SecretStr | None = None
-    evolution_instance_name: str = "life-agent"
+    evolution_instance_name: str = "pharos"
 
     # Telegram Bot API (Fase 2+)
     telegram_bot_token: SecretStr | None = None

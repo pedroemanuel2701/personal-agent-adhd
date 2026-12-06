@@ -1,4 +1,4 @@
-"""Tools CRUD do Life Agent sobre agenda.md, metas.md, perfil.md (read-only) e SQLite.
+"""Tools CRUD do Pharos sobre agenda.md, metas.md, perfil.md (read-only) e SQLite.
 
 Garante:
 - Relógio `now` injetável com timezone America/Sao_Paulo

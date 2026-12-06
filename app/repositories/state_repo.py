@@ -1,4 +1,4 @@
-"""Repositório SQLite para estado operacional do Life Agent.
+"""Repositório SQLite para estado operacional do Pharos.
 
 Armazena:
 - sent_alerts: controle de alertas enviados indexados por block_id

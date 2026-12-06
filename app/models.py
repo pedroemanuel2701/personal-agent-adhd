@@ -1,4 +1,4 @@
-"""Modelos de domínio do Life Agent (agenda, metas, perfil e diagnósticos)."""
+"""Modelos de domínio do Pharos (agenda, metas, perfil e diagnósticos)."""
 
 from __future__ import annotations
 

@@ -47,7 +47,7 @@ async def _run_cli() -> None:
         toolkit=toolkit,
     )
 
-    print("Life Agent — CLI Local (Fase 1)")
+    print("Pharos — CLI Local (Fase 1)")
     print(f"Vault: {settings.vault_dir.resolve()} | SQLite: {settings.sqlite_path.resolve()}")
     print("Comandos: /agenda, /perfil, /undo, /audio <arquivo.ogg>, /sair\n")
 

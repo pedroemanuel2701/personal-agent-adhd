@@ -221,3 +221,29 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# =============================================================================
+# Personal Agent (Privacy & Runtime Data — NEVER commit real personal data)
+# =============================================================================
+.env.*
+!.env.example
+
+# Personal Obsidian vault and sync conflict artifacts
+vault/
+*.sync-conflict*
+
+# Local operational SQLite state & runtime logs
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+logs/
+*.log
+
+# Messaging channel sessions / Docker local volumes
+evolution_instances/
+sessions/

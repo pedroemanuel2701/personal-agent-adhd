@@ -1,0 +1,203 @@
+# Life Agent — Assistente Pessoal Proativo (TDAH)
+
+Documentação consolidada de arquitetura e roadmap para um agente pessoal focado em organização de compromissos, horários, boletos e metas, com comunicação ativa via WhatsApp/Telegram e memória legível em Markdown (Obsidian).
+
+- **Status:** Arquitetura fechada (pós-revisão)
+- **Próximo passo:** Especificação do contrato do `agenda.md`
+
+---
+
+## 1. Objetivo e Princípios
+
+- **Proatividade acima de tudo:** O agente vai atrás do usuário (lembretes, cobranças, briefing matinal e check-in noturno), em vez de esperar o usuário lembrar de abrir um app.
+- **Zero fricção:** Interação por texto, respostas curtas determinísticas (`"ok"`, `"feito"`, `"30"`) e áudio.
+- **Memória transparente:** Dados de vida, agenda e metas armazenados em arquivos `.md` compatíveis com Obsidian.
+- **Falhas visíveis, nunca silenciosas:** Um lembrete perdido ou uma linha descartada em silêncio é a pior falha possível para este produto.
+- **Simplicidade operacional:** Monólito modular em Python rodando em um único worker assíncrono.
+
+---
+
+## 2. Visão Geral da Arquitetura
+
+```text
+                  ┌─────────────────────────────┐
+                  │   WhatsApp / Telegram       │
+                  └──────────────┬──────────────┘
+                                 │ texto / áudio
+                                 ▼
+                  ┌─────────────────────────────┐
+                  │   Canal (Evolution API /    │
+                  │   Telegram Bot API)         │
+                  └──────┬───────────────▲──────┘
+             webhook     │               │ REST (httpx)
+                         ▼               │
+┌────────────────────────┴───────────────┴────────────────────────┐
+│              FastAPI (1 único worker uvicorn)                   │
+│                                                                 │
+│  ┌──────────────────────┐         ┌──────────────────────────┐  │
+│  │   Motor Reativo      │         │     Motor Proativo       │  │
+│  │  (POST /webhook)     │         │ (APScheduler - 1 em 1m)  │  │
+│  │  + Atalhos curtos    │         │ + Heartbeat externo      │  │
+│  └──────────┬───────────┘         └────────────┬─────────────┘  │
+│             │                                  │                │
+│             └──────────────┬───────────────────┘                │
+│                            ▼                                    │
+│                  ┌───────────────────┐                          │
+│                  │   Agent Service   │◄────► LLM (Gemini API)   │
+│                  │  (Tools + Prompt) │      (texto/áudio/tools) │
+│                  └─────────┬─────────┘                          │
+│                            │                                    │
+│             ┌──────────────┴──────────────┐                     │
+│             ▼                             ▼                     │
+│  ┌─────────────────────┐       ┌─────────────────────┐          │
+│  │  Obsidian / .md     │       │   SQLite (Estado)   │          │
+│  │ (agenda, metas,     │       │ (alertas enviados,  │          │
+│  │  perfil)            │       │  snooze, undo log,  │          │
+│  └─────────────────────┘       │  último alerta,     │          │
+│                                │  histórico curto)   │          │
+│                                └─────────────────────┘          │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 3. Stack Tecnológica (Python)
+
+| Camada | Tecnologia | Motivo / Diretriz |
+| :--- | :--- | :--- |
+| **API & Runtime** | `FastAPI` + `uvicorn` (**1 worker**) | Assíncrono, leve e com validação Pydantic. **Obrigatório rodar com 1 único worker** para não duplicar o scheduler. |
+| **Scheduler (Proatividade)** | `APScheduler` (`AsyncIOScheduler`) | Roda no *lifespan* do FastAPI, sem exigir Redis/Celery. |
+| **IA (Texto, Áudio e Tools)** | `google-genai` (Gemini API) | Suporte a *Function Calling* e multimodalidade. Validar áudio `.ogg`/Opus em pt-BR na Fase 1 (usar `ffmpeg` no Docker se necessário). |
+| **Canal de Mensagens** | `adapters/channel.py` (Evolution API / Telegram) | Interface desacoplada por canal. **Fixar versão da imagem Docker da Evolution API** (evitar regressões/mudanças de licença) e usar chip secundário. Canal primário definitivo decidido após validação da Fase 0. |
+| **Client HTTP** | `httpx` | Chamadas assíncronas para Evolution API / Telegram / Heartbeat. |
+| **Configuração & Validação** | `Pydantic` + `pydantic-settings` | Tipagem forte e leitura limpa de `.env`. |
+| **Estado Operacional** | `sqlite3` / `SQLModel` | Persistência local leve para estado interno do robô. |
+| **Observabilidade** | `healthchecks.io` ou `ntfy` | Heartbeat externo em canal independente do WhatsApp. |
+
+---
+
+## 4. Estratégia de Armazenamento Híbrido (`.md` + `SQLite`)
+
+### 4.1 Arquivos `.md` (Vault do Obsidian — Fonte de Verdade Humana)
+- `agenda.md`: Itens com **tipo explícito** (`compromisso`, `boleto`, `tarefa`) e **block ID estável** nativo do Obsidian (`^a1b2c3`) ao final da linha.
+  - Exemplo: `- [ ] Pagar Internet | 2026-12-10 18:00 | boleto ^a1b2c3`
+  - Itens adicionados manualmente sem ID recebem um `^id` automaticamente na próxima leitura.
+  - **Parser estrito e visível:** Linhas mal formatadas nunca são descartadas em silêncio — são reportadas no próximo briefing (*"não entendi a linha 14"*).
+- `metas.md`: Metas da semana/mês com prazo e status.
+- `perfil.md`: Preferências pessoais (horários dos rituais, janela de silêncio, tom de voz). **Somente leitura para a LLM no MVP** (editado apenas pelo humano no Obsidian).
+
+### 4.2 SQLite (Memória Operacional do Agente)
+- `sent_alerts`: Registro de alertas já disparados, indexados pelo **block ID** (nunca pelo título/slug, para não quebrar se o item for renomeado no Obsidian).
+- `snooze_until`: Adiamentos ativos por item.
+- `last_alert`: Referência do último alerta enviado, permitindo respostas curtas determinísticas (`"ok"`, `"feito"`, `"30"`) sem chamar a LLM.
+- `undo_log`: Histórico de escritas do agente (`block_id`, `previous_line`, `new_line`). Antes de desfazer, valida se a linha atual ainda é igual a `new_line` para não sobrescrever edições manuais recentes.
+- `conversation_history`: Janela curta (últimas 10–15 mensagens) para contexto conversacional.
+
+### 4.3 Escrita Segura, Sincronização e Backup
+- **Escrita atômica:** `asyncio.Lock` no backend + escrita em arquivo temporário seguida de `os.replace`.
+- **Sincronização do vault (VPS ↔ Obsidian):** Definir mecanismo antes da Fase 2 (ex.: Syncthing). Como sync distribuído tem latência, o `markdown_repo.py` deve **detectar arquivos de conflito** (ex.: `*.sync-conflict*`) e alertar no próximo briefing.
+- **Backup periódico obrigatório:** Versionamento de arquivos (Syncthing) ou snapshot git via cron na VPS para proteger contra corrupção/exclusão acidental.
+
+---
+
+## 5. Estrutura de Pastas
+
+```text
+life-agent/
+├── docker-compose.yml        # FastAPI (1 worker) + Evolution API (versão fixada, rede interna)
+├── .env.example              # Modelo público com placeholders (NUNCA commitar o .env real)
+├── .gitignore                # Bloqueia .env, vault/, data/, *.db, *.sqlite3, logs/
+├── AGENTS.md                 # Configuração de Agent Skills do ambiente de dev
+├── ARCHITECTURE.md           # Este documento
+├── vault.example/            # Exemplos fictícios para documentação e testes (versionado)
+│   ├── agenda.md
+│   ├── metas.md
+│   └── perfil.md
+├── vault/                    # [IGNORADO NO GIT] Seu vault real (ou montado via VAULT_DIR)
+├── data/                     # [IGNORADO NO GIT] SQLite com estado e histórico real (via DATA_DIR)
+└── app/
+    ├── main.py               # Inicializa FastAPI + Scheduler (lifespan)
+    ├── config.py             # Settings (Pydantic lendo tudo de variáveis de ambiente)
+    ├── api/
+    │   └── webhook.py        # Recebe eventos do canal (validação de token + whitelist)
+    ├── agent/
+    │   ├── brain.py          # Orquestra chamada à LLM + injeção de now/TZ + histórico
+    │   ├── prompts.py        # System prompt (personalidade, confirmação de datas, regras TDAH)
+    │   └── tools.py          # Tools CRUD (agenda.md, metas.md, snooze, undo; perfil.md read-only)
+    ├── proactive/
+    │   ├── scheduler.py      # Jobs: checagem 1m, rituais (via perfil.md), heartbeat externo
+    │   └── rules.py          # Regras determinísticas (injeção de `now`, silêncio, escadas, catch-up)
+    ├── repositories/
+    │   ├── markdown_repo.py  # Parser estrito, escrita atômica, detecção de conflitos de sync
+    │   └── state_repo.py     # SQLite (sent_alerts, snooze, last_alert, undo_log, histórico)
+    └── adapters/
+        ├── channel.py        # Interface abstrata de canal (texto + áudio; botões opcionais)
+        ├── whatsapp.py       # Implementação Evolution API
+        └── telegram.py       # Implementação Telegram Bot API (fallback / debug / alternativa)
+```
+
+---
+
+## 6. Funcionamento dos Dois Motores
+
+### 6.1 Motor Proativo (Determinístico + Rituais)
+1. **Checagem determinística (a cada 1 min, custo zero de IA, com relógio `now` injetado para testes):**
+   - **Políticas e escada fixa por tipo** (centralizadas em um dicionário de constantes em `rules.py` na Fase 2; configuráveis via `perfil.md` na Fase 3):
+     - **Compromisso (hora marcada):** Escala **pré-evento** (ex.: 1h e 15 min antes); no máximo pergunta de fechamento no check-in noturno.
+     - **Boleto (vencimento):** Aviso na véspera e no dia; cobrança insistente pós-aviso (ex.: +30 min, com limite máximo de tentativas).
+     - **Tarefa (sem hora fixa):** Entra no briefing e no check-in; insistência leve ou configurável para críticas.
+     - Itens não confirmados após o limite entram no próximo briefing como `"não confirmado"`.
+   - **Janela de silêncio:** Lida do `perfil.md` e aplicada em `rules.py` a todo alerta (salvo exceções explícitas).
+   - **Catch-up consolidado:** Após downtime, envia **uma única mensagem consolidada** com os itens perdidos em vez de disparar uma rajada de alertas atrasados.
+   - **Ordem `enviar → registrar` (*at-least-once*):** Envia a mensagem primeiro e só registra em `sent_alerts` após sucesso. Falha no envio não consome o alerta (um duplicado raro é aceitável; perder um aviso não).
+2. **Rituais fixos + IA:**
+   - Horários lidos de `perfil.md` (ex.: briefing matinal e check-in noturno — nada hardcoded).
+   - Inclui avisos de linhas inválidas no `agenda.md` e eventuais arquivos de conflito do vault.
+
+### 6.2 Motor Reativo (Webhook + Atalhos + Tools)
+1. `POST /webhook` valida o token secreto e a **whitelist do remetente** (apenas seu número/ID autorizado).
+2. **Camada de atalhos determinísticos (sem LLM):** Se a mensagem for curta (`"ok"`, `"feito"`, `"30"`) e houver um `last_alert` recente no SQLite, executa conclusão ou adiamento diretamente com latência zero.
+3. **Processamento via LLM (`google-genai`):**
+   - Injeta data, hora e timezone atuais (`America/Sao_Paulo`) em todo prompt.
+   - **Confirmação explícita:** Toda criação/edição ecoa a data interpretada na resposta (*"Anotado: sexta, 11/12 às 18h"*).
+   - **Desambiguação obrigatória:** Se uma busca casar com mais de um item, pergunta ao usuário em vez de escolher sozinho.
+   - **Paliativo de recorrência (pré-Fase 3):** Ao concluir um item do tipo `boleto`, pergunta se deseja criar o do próximo mês.
+   - **Tools principais:** `criar_item`, `listar_itens`, `concluir_item`, `adiar_lembrete`, `desfazer_ultima_acao`, `atualizar_meta`, `ler_perfil`.
+
+---
+
+## 7. Segurança, Observabilidade e Privacidade (Repositório Público)
+
+- **Zero segredos e zero dados pessoais no Git:**
+  - Todas as chaves e identificadores sensíveis (`GEMINI_API_KEY`, `EVOLUTION_API_KEY`, `WEBHOOK_SECRET`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_USER_PHONE`, `HEALTHCHECK_URL`) são lidos exclusivamente via variáveis de ambiente (`pydantic-settings`).
+  - O repositório versiona apenas `.env.example` e `vault.example/` com dados fictícios. `.env`, `vault/`, `data/`, `*.db`, `*.sqlite3` e `logs/` ficam bloqueados no `.gitignore`.
+  - Em uso real, `VAULT_DIR` e `DATA_DIR` apontam para diretórios fora do versionamento (ou volumes Docker dedicados).
+- **Travas anti-vazamento acidental:** Ativar **Secret Scanning + Push Protection** no GitHub (gratuito em repos públicos) e configurar `gitleaks` / `pre-commit` localmente para impedir commits acidentais de tokens.
+- **Logs sem PII nem segredos:** Em produção, registrar apenas metadados operacionais (`block_id`, tipo do item, status de envio) — nunca logar corpo de mensagens, valores de boletos, headers de autenticação ou tokens.
+- **Rede isolada:** A Evolution API **nunca** é exposta publicamente; apenas o webhook do FastAPI fica acessível externamente atrás de TLS.
+- **Heartbeat externo:** Um job periódico envia ping para `healthchecks.io` (ou `ntfy`) em um canal diferente do WhatsApp. Se o container ou a sessão cair, o alerta chega por fora.
+- **Privacidade dos dados na IA:** Como trafegam dados financeiros (boletos) e eventualmente de saúde, verificar os termos do plano Gemini utilizado (preferir plano/tier sem uso de dados para treinamento).
+- **Timezone explícito:** `zoneinfo.ZoneInfo("America/Sao_Paulo")` em todo o código e `TZ=America/Sao_Paulo` no Docker.
+
+---
+
+## 8. Roadmap de MVP
+
+- [ ] **Fase 0 — Validação de canal (em paralelo à Fase 1; portão para a Fase 2):**
+  - Cron mínimo disparando 1 mensagem proativa/dia na Evolution API (imagem Docker com versão fixada) por ~1 semana para medir estabilidade de sessão.
+  - Decidir canal primário definitivo (WhatsApp vs. Telegram) com base nos dados reais.
+- [ ] **Fase 1 — Core Local (CLI):**
+  - Especificação e parser estrito do `agenda.md` (tipos + block IDs `^xxxxxx`).
+  - `markdown_repo.py` com escrita atômica e detecção de conflitos; `state_repo.py` com SQLite (`undo_log` validado por block ID).
+  - Tools básicas (`agenda.md`, `metas.md`, `perfil.md` read-only) com `now`/TZ injetados, eco de data e desambiguação.
+  - Teste empírico de 15–30 min enviando um áudio `.ogg` (Opus) real do WhatsApp em pt-BR ao Gemini (define se haverá `ffmpeg` na Fase 2).
+- [ ] **Fase 2 — Proatividade + Canal em Docker:**
+  - `rules.py` com relógio injetável, escada fixa por tipo, janela de silêncio, catch-up consolidado e ordem `enviar → registrar`.
+  - Atalhos determinísticos (`"ok"`, `"feito"`, `"30"`) via `last_alert`.
+  - Rituais (horários via `perfil.md`) + paliativo *"criar boleto do próximo mês?"*.
+  - Integração com o canal escolhido via `adapters/channel.py` em `docker-compose.yml` (1 worker uvicorn + Evolution API isolada).
+  - Suporte a áudio no canal (nativo ou com `ffmpeg`, conforme teste da Fase 1).
+- [ ] **Fase 3 — Polimento e Produção 24/7:**
+  - Recorrência com `python-dateutil` (`rrule`) e regras de modelagem definidas.
+  - Escadas de escalonamento configuráveis via `perfil.md`.
+  - Deploy 24/7 com backup periódico obrigatório do vault e heartbeat externo (`healthchecks.io` / `ntfy`).

@@ -8,6 +8,8 @@ Antes de propor mudanças ou escrever código, leia:
 1. [`ARCHITECTURE.md`](./ARCHITECTURE.md) — arquitetura, limites de escopo por fase e decisões fechadas.
 2. [`docs/SPEC_AGENDA.md`](./docs/SPEC_AGENDA.md) — contrato exato do `agenda.md` (parser estrito, block IDs `^xxxxxx`, escrita atômica).
 3. [`docs/REQUISITOS_FUNCIONAIS.md`](./docs/REQUISITOS_FUNCIONAIS.md) — regras de negócio e princípios para TDAH.
+4. [`docs/REQUISITOS_NAO_FUNCIONAIS.md`](./docs/REQUISITOS_NAO_FUNCIONAIS.md) — desempenho, resiliência, segurança, privacidade, qualidade de IA e operação.
+5. [`docs/TESTES.md`](./docs/TESTES.md) — estratégia de testes, lacunas conhecidas e registro empírico por fase.
 
 ## 2. Regras Inegociáveis do Projeto
 

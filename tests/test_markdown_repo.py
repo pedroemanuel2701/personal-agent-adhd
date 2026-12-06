@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import shutil
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 
 import pytest
 
 from app.config import TZ_SP
-from app.models import GoalStatus, ItemStatus, ItemType, UndoRecord
+from app.models import AgendaItem, GoalItem, GoalStatus, ItemStatus, ItemType, UndoRecord
 from app.repositories.markdown_repo import MarkdownRepository
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -237,3 +237,301 @@ async def test_bloqueia_pipe_e_quebra_de_linha_em_agenda_e_metas(tmp_vault: Path
 
     with pytest.raises(ValueError, match="quebras de linha"):
         await repo.upsert_goal(title="Meta válida", progresso="1/3\nquebra")
+
+
+@pytest.mark.asyncio
+async def test_apply_undo_whitelist_e_recusa_block_id_duplicado(tmp_path: Path) -> None:
+    repo = MarkdownRepository(tmp_path)
+    now = datetime(2026, 12, 6, 10, 0, tzinfo=TZ_SP)
+
+    # Whitelist bloqueia perfil.md e qualquer path fora de {agenda.md, metas.md}
+    for bad_file in ("perfil.md", "../fora.md"):
+        res = await repo.apply_undo(
+            UndoRecord(
+                file_name=bad_file,
+                block_id="a1b2c3",
+                operation="update",
+                previous_line="old",
+                new_line="new",
+                created_at=now,
+            )
+        )
+        assert res.success is False
+        assert "não é permitido" in res.message
+
+    # Block ID duplicado no arquivo deve recusar undo
+    line = "- [ ] Tarefa X | tarefa ^dup123"
+    (tmp_path / "agenda.md").write_text(f"{line}\n{line}\n", encoding="utf-8")
+    res_dup = await repo.apply_undo(
+        UndoRecord(
+            file_name="agenda.md",
+            block_id="dup123",
+            operation="create",
+            previous_line=None,
+            new_line=line,
+            created_at=now,
+        )
+    )
+    assert res_dup.success is False
+    assert "duplicado" in res_dup.message
+
+
+@pytest.mark.asyncio
+async def test_remarcar_dia_inteiro_com_hora_remove_flag_automaticamente(tmp_path: Path) -> None:
+    (tmp_path / "agenda.md").write_text(
+        "- [ ] Aniversário | 2026-12-18 | compromisso | dia-inteiro ^b2c3d4\n",
+        encoding="utf-8",
+    )
+    repo = MarkdownRepository(tmp_path)
+    updated, _, new_line, _ = await repo.update_agenda_item(
+        "b2c3d4",
+        due_time=time(19, 30),
+    )
+    assert updated.dia_inteiro is False
+    assert updated.due_time == time(19, 30)
+    assert "dia-inteiro" not in new_line
+    assert "2026-12-18 19:30" in new_line
+
+
+@pytest.mark.asyncio
+async def test_agenda_erros_gramatica_detalhados_sempre_visiveis(tmp_path: Path) -> None:
+    """SPEC_AGENDA §2 + RF-ITM-14: toda violação de gramática gera ParseError com linha e motivo."""
+    (tmp_path / "agenda.md").write_text(
+        "- [ ]  | tarefa ^err001\n"
+        "- [ ] Segmento vazio | | tarefa ^err002\n"
+        "- [ ] Tipo duplo | tarefa | boleto | 2026-12-10 ^err003\n"
+        "- [ ] Data dupla | 2026-12-10 | 2026-12-11 | boleto ^err004\n"
+        "- [ ] Valor duplo | 2026-12-10 | boleto | R$ 10,00 | R$ 20,00 ^err005\n"
+        "- [ ] Campo vazio | tarefa | local:   ^err006\n"
+        "- [ ] Segmento estranho | tarefa | foo-bar ^err007\n"
+        "- [ ] Compromisso sem data | compromisso ^err008\n"
+        "- [ ] Compromisso conflito | 2026-12-10 15:00 | compromisso | dia-inteiro ^err009\n"
+        "- [ ] Item válido preservado | tarefa ^ok0001\n",
+        encoding="utf-8",
+    )
+    repo = MarkdownRepository(tmp_path)
+    res = await repo.read_agenda()
+
+    assert [it.block_id for it in res.items] == ["ok0001"]
+    assert len(res.errors) == 9
+    assert [e.line_number for e in res.errors] == list(range(1, 10))
+    reasons = " | ".join(e.reason for e in res.errors)
+    assert "Título do item ausente" in reasons
+    assert "Segmento vazio" in reasons
+    assert "Tipo duplicado" in reasons
+    assert "Data/hora duplicada" in reasons
+    assert "Valor monetário duplicado" in reasons
+    assert "Valor vazio" in reasons
+    assert "Segmento não reconhecido" in reasons
+    assert "Compromisso exige data" in reasons
+    assert "horário marcado e tag 'dia-inteiro'" in reasons
+
+
+@pytest.mark.asyncio
+async def test_metas_parser_erros_visiveis_auto_id_e_undo(tmp_path: Path) -> None:
+    """RF-ITM-14 + RF-MET-01..02 + RF-ITM-12: metas.md reporta erros, gera IDs e suporta undo."""
+    (tmp_path / "metas.md").write_text(
+        "# Metas\n\n"
+        "- [ ] Meta sem ID | periodo: semanal | prazo: 2026-12-20 | status: ativa\n"
+        "- [ ] Meta prazo inválido | prazo: 2026-02-30 ^merr01\n"
+        "- [ ] Meta status inválido | status: pausada ^merr02\n"
+        "- [ ] Meta segmento desconhecido | aleatorio ^merr03\n"
+        "- [ ] Meta ID ruim | status: ativa ^BAD_ID\n"
+        "- [ ] Meta dup 1 | status: ativa ^mdup01\n"
+        "- [ ] Meta dup 2 | status: ativa ^mdup01\n",
+        encoding="utf-8",
+    )
+    repo = MarkdownRepository(tmp_path)
+    res = await repo.read_goals(auto_assign_ids=True)
+
+    assert len(res.goals) == 2
+    assert len(res.assigned_ids) == 1
+    assert len(res.errors) == 5
+    reasons = " | ".join(e.reason for e in res.errors)
+    assert "Data de prazo inválida" in reasons
+    assert "Status de meta inválido" in reasons
+    assert "Segmento não reconhecido" in reasons
+    assert "Block ID inválido" in reasons
+    assert "Block ID duplicado" in reasons
+
+    # Upsert (create) + undo remove linha criada em metas.md
+    now = datetime(2026, 12, 6, 10, 0, tzinfo=TZ_SP)
+    goal, prev_line, new_line, _ = await repo.upsert_goal(
+        title="Ler 2 livros",
+        periodo="mensal",
+        prazo=date(2026, 12, 31),
+        progresso="0/2",
+        principal=True,
+    )
+    assert prev_line is None
+    assert goal.principal is True
+
+    undo_create = await repo.apply_undo(
+        UndoRecord(
+            file_name="metas.md",
+            block_id=goal.block_id,
+            operation="create",
+            previous_line=None,
+            new_line=new_line,
+            created_at=now,
+        )
+    )
+    assert undo_create.success is True
+    assert goal.block_id not in repo.metas_path.read_text(encoding="utf-8")
+
+    # Upsert (update) + undo restaura linha anterior intacta
+    upd_goal, prev_upd, new_upd, _ = await repo.upsert_goal(
+        block_id="mdup01",
+        status=GoalStatus.CONCLUIDA,
+        progresso="100%",
+    )
+    assert upd_goal.status == GoalStatus.CONCLUIDA
+    undo_upd = await repo.apply_undo(
+        UndoRecord(
+            file_name="metas.md",
+            block_id="mdup01",
+            operation="update",
+            previous_line=prev_upd,
+            new_line=new_upd,
+            created_at=now,
+        )
+    )
+    assert undo_upd.success is True
+    assert prev_upd is not None and prev_upd in repo.metas_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_apply_undo_item_removido_arquivo_ausente_e_registro_inconsistente(
+    tmp_path: Path,
+) -> None:
+    """RF-ITM-12: apply_undo nunca corrompe arquivo quando item sumiu ou registro é inválido."""
+    repo = MarkdownRepository(tmp_path)
+    now = datetime(2026, 12, 6, 10, 0, tzinfo=TZ_SP)
+
+    # Arquivo inexistente
+    res_no_file = await repo.apply_undo(
+        UndoRecord(
+            file_name="agenda.md",
+            block_id="a1b2c3",
+            operation="create",
+            previous_line=None,
+            new_line="- [ ] X | tarefa ^a1b2c3",
+            created_at=now,
+        )
+    )
+    assert res_no_file.success is False
+    assert "não encontrado" in res_no_file.message
+
+    # Item removido manualmente pelo usuário
+    (tmp_path / "agenda.md").write_text("# Agenda\n", encoding="utf-8")
+    res_removed = await repo.apply_undo(
+        UndoRecord(
+            file_name="agenda.md",
+            block_id="a1b2c3",
+            operation="update",
+            previous_line="- [ ] Old | tarefa ^a1b2c3",
+            new_line="- [ ] New | tarefa ^a1b2c3",
+            created_at=now,
+        )
+    )
+    assert res_removed.success is False
+    assert "não existe mais" in res_removed.message
+
+    # Registro inconsistente (update sem previous_line)
+    line = "- [ ] New | tarefa ^a1b2c3"
+    (tmp_path / "agenda.md").write_text(f"{line}\n", encoding="utf-8")
+    res_inconsistent = await repo.apply_undo(
+        UndoRecord(
+            file_name="agenda.md",
+            block_id="a1b2c3",
+            operation="update",
+            previous_line=None,
+            new_line=line,
+            created_at=now,
+        )
+    )
+    assert res_inconsistent.success is False
+    assert "inconsistente" in res_inconsistent.message
+
+
+@pytest.mark.asyncio
+async def test_perfil_yaml_quebrado_nao_fechado_nao_dict_e_timezone_invalido(
+    tmp_path: Path,
+) -> None:
+    """RF-PER-01..03: perfil.md corrompido cai nos padrões e sempre reporta erro/aviso."""
+    repo = MarkdownRepository(tmp_path)
+
+    # 1. YAML não fechado com '---'
+    (tmp_path / "perfil.md").write_text("---\nacordar: '07:00'\n", encoding="utf-8")
+    res_unclosed = await repo.read_profile()
+    assert res_unclosed.profile.acordar == time(7, 30)  # fallback
+    assert any("não fechado" in e.reason for e in res_unclosed.errors)
+
+    # 2. YAML com erro de sintaxe
+    (tmp_path / "perfil.md").write_text("---\nacordar: [invalido\n---\n", encoding="utf-8")
+    res_syntax = await repo.read_profile()
+    assert res_syntax.profile.briefing_matinal == time(8, 30)
+    assert any("YAML inválido" in e.reason for e in res_syntax.errors)
+
+    # 3. YAML não-mapeamento (lista)
+    (tmp_path / "perfil.md").write_text("---\n- item1\n- item2\n---\n", encoding="utf-8")
+    res_list = await repo.read_profile()
+    assert res_list.profile.tom == "neutro"
+    assert any("mapeamento" in e.reason for e in res_list.errors)
+
+    # 4. Timezone inválido + tom vazio
+    (tmp_path / "perfil.md").write_text(
+        "---\ntimezone: Mars/Olympus\ntom: '   '\n---\n",
+        encoding="utf-8",
+    )
+    res_tz = await repo.read_profile()
+    assert res_tz.profile.timezone == "America/Sao_Paulo"
+    assert res_tz.profile.tom == "neutro"
+    assert any("timezone" in w.message for w in res_tz.warnings)
+
+
+def test_models_is_overdue_respeita_status_horario_e_timezone() -> None:
+    """RF-ITM-01 + RF-MET-02 + RN-08: 'atrasado' é derivado e respeita America/Sao_Paulo."""
+    # 2026-12-06 10:00 America/Sao_Paulo == 2026-12-06 13:00 UTC
+    now_utc = datetime(2026, 12, 6, 13, 0, tzinfo=UTC)
+
+    past_item = AgendaItem(
+        block_id="a1b2c3",
+        title="Consulta passada",
+        item_type=ItemType.COMPROMISSO,
+        due_date=date(2026, 12, 6),
+        due_time=time(9, 59),
+    )
+    future_item = AgendaItem(
+        block_id="b2c3d4",
+        title="Consulta futura",
+        item_type=ItemType.COMPROMISSO,
+        due_date=date(2026, 12, 6),
+        due_time=time(10, 1),
+    )
+    done_past = past_item.model_copy(update={"status": ItemStatus.CONCLUIDO})
+    canceled_past = past_item.model_copy(update={"status": ItemStatus.CANCELADO})
+    boleto_today = AgendaItem(
+        block_id="c3d4e5",
+        title="Boleto hoje",
+        item_type=ItemType.BOLETO,
+        due_date=date(2026, 12, 6),
+    )
+    boleto_yesterday = AgendaItem(
+        block_id="d4e5f6",
+        title="Boleto ontem",
+        item_type=ItemType.BOLETO,
+        due_date=date(2026, 12, 5),
+    )
+
+    assert past_item.is_overdue(now_utc) is True
+    assert future_item.is_overdue(now_utc) is False
+    assert done_past.is_overdue(now_utc) is False
+    assert canceled_past.is_overdue(now_utc) is False
+    assert boleto_today.is_overdue(now_utc) is False
+    assert boleto_yesterday.is_overdue(now_utc) is True
+
+    goal_late = GoalItem(block_id="g00001", title="Meta", prazo=date(2026, 12, 5))
+    goal_done = goal_late.model_copy(update={"status": GoalStatus.CONCLUIDA})
+    assert goal_late.is_overdue(now_utc) is True
+    assert goal_done.is_overdue(now_utc) is False

@@ -73,11 +73,23 @@ class AgentBrain:
             lines.append(f"- {label}: {msg['content']}")
         return "\n".join(lines) + "\n\n"
 
+    async def _build_prompt_with_profile_alerts(self, now: datetime) -> str:
+        profile_res = await self.markdown_repo.read_profile()
+        alerts: list[str] = []
+        for err in profile_res.errors:
+            alerts.append(f"{err.file_name} (linha {err.line_number}): {err.reason}")
+        for warn in profile_res.warnings:
+            alerts.append(f"{warn.file_name}: {warn.message}")
+        if profile_res.sync_conflicts:
+            alerts.append(
+                f"Conflitos de sincronização no vault: {', '.join(profile_res.sync_conflicts)}"
+            )
+        return build_system_prompt(now, profile_res.profile, system_alerts=alerts or None)
+
     async def process_text(self, user_message: str) -> str:
         """Processa uma mensagem de texto do usuário e retorna a resposta do agente."""
         now = self._clock()
-        profile_res = await self.markdown_repo.read_profile()
-        system_instruction = build_system_prompt(now, profile_res.profile)
+        system_instruction = await self._build_prompt_with_profile_alerts(now)
         history_prefix = self._build_history_prefix()
 
         prompt_input = f"{history_prefix}Mensagem atual do usuário:\n{user_message}"
@@ -102,8 +114,7 @@ class AgentBrain:
         audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
 
         now = self._clock()
-        profile_res = await self.markdown_repo.read_profile()
-        system_instruction = build_system_prompt(now, profile_res.profile)
+        system_instruction = await self._build_prompt_with_profile_alerts(now)
         history_prefix = self._build_history_prefix()
 
         text_prompt = (

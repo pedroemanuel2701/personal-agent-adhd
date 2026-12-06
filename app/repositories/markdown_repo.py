@@ -42,6 +42,17 @@ _AMOUNT_RE = re.compile(r"^R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{2}))?$")
 _TIME_HHMM_RE = re.compile(r"^(\d{2}):(\d{2})$")
 
 _BLOCK_ID_ALPHABET = string.ascii_lowercase + string.digits
+_UNDO_ALLOWED_FILES: frozenset[str] = frozenset({"agenda.md", "metas.md"})
+
+
+def _collect_existing_ids(lines: list[str]) -> set[str]:
+    """Coleta todos os ^block_id válidos presentes no arquivo bruto (inclusive linhas inválidas)."""
+    ids: set[str] = set()
+    for raw_line in lines:
+        m_caret = _TRAILING_CARET_RE.search(raw_line.rstrip())
+        if m_caret and _VALID_BLOCK_ID_RE.match(m_caret.group(1)):
+            ids.add(m_caret.group(1))
+    return ids
 
 _CHECKBOX_TO_STATUS: dict[str, ItemStatus] = {
     " ": ItemStatus.PENDENTE,
@@ -199,11 +210,7 @@ class MarkdownRepository:
             return AgendaReadResult(sync_conflicts=conflicts)
 
         # Primeiro passo: coletar block IDs existentes para evitar colisões na geração.
-        existing_ids: set[str] = set()
-        for raw_line in lines:
-            m_caret = _TRAILING_CARET_RE.search(raw_line.rstrip())
-            if m_caret and _VALID_BLOCK_ID_RE.match(m_caret.group(1)):
-                existing_ids.add(m_caret.group(1))
+        existing_ids = _collect_existing_ids(lines)
 
         items: list[AgendaItem] = []
         errors: list[ParseError] = []
@@ -474,8 +481,9 @@ class MarkdownRepository:
         Retorna (item_criado, nova_linha, sync_conflicts).
         """
         async with self._lock:
-            existing_result = self._read_agenda_unlocked(auto_assign_ids=True)
-            existing_ids = {it.block_id for it in existing_result.items}
+            self._read_agenda_unlocked(auto_assign_ids=True)
+            lines = self._read_lines(self.agenda_path)
+            existing_ids = _collect_existing_ids(lines)
             new_id = generate_block_id(existing_ids)
 
             clean_title = _validate_inline_text(title, "title", required=True)
@@ -573,6 +581,8 @@ class MarkdownRepository:
                 updated.due_time = None
             elif due_time is not None:
                 updated.due_time = due_time
+                if dia_inteiro is None and updated.dia_inteiro:
+                    updated.dia_inteiro = False
             if amount is not None:
                 updated.amount = _validate_inline_text(amount, "valor")
             if critica is not None:
@@ -619,11 +629,7 @@ class MarkdownRepository:
         if not lines:
             return GoalsReadResult(sync_conflicts=conflicts)
 
-        existing_ids: set[str] = set()
-        for raw_line in lines:
-            m_caret = _TRAILING_CARET_RE.search(raw_line.rstrip())
-            if m_caret and _VALID_BLOCK_ID_RE.match(m_caret.group(1)):
-                existing_ids.add(m_caret.group(1))
+        existing_ids = _collect_existing_ids(lines)
 
         goals: list[GoalItem] = []
         errors: list[ParseError] = []
@@ -806,7 +812,7 @@ class MarkdownRepository:
                 clean_periodo = _validate_inline_text(periodo, "periodo")
                 clean_progresso = _validate_inline_text(progresso, "progresso")
 
-                existing_ids = {g.block_id for g in result.goals}
+                existing_ids = _collect_existing_ids(lines)
                 new_id = generate_block_id(existing_ids)
                 goal = GoalItem(
                     block_id=new_id,
@@ -1026,14 +1032,19 @@ class MarkdownRepository:
 
     async def apply_undo(self, record: UndoRecord) -> UndoResult:
         """Reverte a alteração registrada em record se a linha atual ainda for igual a new_line."""
-        if record.file_name == "perfil.md":
+        if record.file_name not in _UNDO_ALLOWED_FILES:
             return UndoResult(
                 success=False,
-                message="perfil.md é somente leitura e não suporta undo.",
+                message=(
+                    f"Arquivo '{record.file_name}' não é permitido para undo "
+                    "(permitidos: agenda.md, metas.md)."
+                ),
                 block_id=record.block_id,
             )
 
         path = self.vault_dir / record.file_name
+        id_pattern = re.compile(rf"\s+\^{re.escape(record.block_id)}$")
+
         async with self._lock:
             if not path.exists():
                 return UndoResult(
@@ -1043,14 +1054,11 @@ class MarkdownRepository:
                 )
 
             lines = self._read_lines(path)
-            target_idx: int | None = None
-            suffix = f"^{record.block_id}"
-            for i, line in enumerate(lines):
-                if line.rstrip().endswith(suffix):
-                    target_idx = i
-                    break
+            matched_indices = [
+                i for i, line in enumerate(lines) if id_pattern.search(line.rstrip())
+            ]
 
-            if target_idx is None:
+            if not matched_indices:
                 return UndoResult(
                     success=False,
                     message=(
@@ -1060,6 +1068,19 @@ class MarkdownRepository:
                     block_id=record.block_id,
                     expected_line=record.new_line,
                 )
+
+            if len(matched_indices) > 1:
+                line_nums = ", ".join(str(i + 1) for i in matched_indices)
+                return UndoResult(
+                    success=False,
+                    message=(
+                        f"Não foi possível desfazer: block ID '^{record.block_id}' está "
+                        f"duplicado em '{record.file_name}' (linhas {line_nums})."
+                    ),
+                    block_id=record.block_id,
+                )
+
+            target_idx = matched_indices[0]
 
             current_line = lines[target_idx].rstrip()
             expected_line = record.new_line.rstrip()

@@ -18,7 +18,12 @@ _WEEKDAYS_PT = [
 ]
 
 
-def build_system_prompt(now: datetime, profile: UserProfile) -> str:
+def build_system_prompt(
+    now: datetime,
+    profile: UserProfile,
+    *,
+    system_alerts: list[str] | None = None,
+) -> str:
     """Constrói o system prompt com contexto temporal explícito e preferências do perfil."""
     now_local = now.astimezone(TZ_SP) if now.tzinfo else now.replace(tzinfo=TZ_SP)
     weekday = _WEEKDAYS_PT[now_local.weekday()]
@@ -26,6 +31,13 @@ def build_system_prompt(now: datetime, profile: UserProfile) -> str:
     time_str = now_local.strftime("%H:%M")
 
     extra_notes = f"\nDiretrizes do perfil.md:\n{profile.raw_notes}\n" if profile.raw_notes else ""
+    alerts_block = ""
+    if system_alerts:
+        joined = "\n".join(f"- {alert}" for alert in system_alerts)
+        alerts_block = (
+            "\n\n## Avisos do Sistema (reporte brevemente ao usuário — nunca omita)\n"
+            f"{joined}"
+        )
 
     return f"""Você é o Pharos, um assistente pessoal proativo feito para uma única pessoa com TDAH.
 
@@ -47,6 +59,7 @@ def build_system_prompt(now: datetime, profile: UserProfile) -> str:
 5. **Confirmação explícita:** Toda criação ou edição deve ecoar tipo, título, dia da semana, data e hora interpretados (use o campo `confirmacao_eco` retornado pelas tools).
 6. **Diferencie adiar × remarcar:** "me lembra daqui 30 min" usa `adiar_lembrete` (não muda a data); "passa para segunda às 10h" usa `editar_item`.
 7. **`perfil.md` é somente leitura:** Se o usuário pedir para mudar horário de briefing, check-in, silêncio ou tom, explique educadamente que ele deve editar o arquivo `perfil.md` no Obsidian.
-8. **Nada se perde em silêncio:** Se qualquer tool retornar `parse_errors` ou `sync_conflicts`, avise o usuário de forma breve e clara.
-9. **Áudio:** Quando receber um áudio, devolva um resumo breve do que entendeu junto com a ação/confirmação. Se estiver ininteligível, peça para repetir sem gravar nada.
-{extra_notes}""".strip()
+8. **Nada se perde em silêncio:** Se qualquer tool retornar `parse_errors` ou `sync_conflicts` (ou houver Avisos do Sistema abaixo), avise o usuário de forma breve e clara.
+9. **Sem sobrecarga em listas:** Quando `listar_itens` indicar `com_hora_restantes > 0` ou `sem_hora_restantes > 0`, resuma com `"+X outros, quer ver tudo?"` em vez de listar tudo de uma vez.
+10. **Áudio:** Quando receber um áudio, devolva um resumo breve do que entendeu junto com a ação/confirmação. Se estiver ininteligível, peça para repetir sem gravar nada.
+{extra_notes}{alerts_block}""".strip()

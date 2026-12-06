@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import shutil
 import time as time_mod
-from datetime import datetime
+from datetime import UTC, datetime, time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from app.agent.brain import AgentBrain
+from app.agent.brain import _MAX_TOOL_ROUNDS, AgentBrain
+from app.agent.prompts import build_system_prompt
 from app.config import TZ_SP, Settings
+from app.models import UserProfile
 from app.repositories.markdown_repo import MarkdownRepository
 from app.repositories.state_repo import StateRepository
 
@@ -121,3 +124,177 @@ async def test_brain_function_calling_historico_e_logs_sem_pii(
     assert len(recent) == 2
     assert recent[0]["role"] == "user"
     assert recent[1]["role"] == "assistant"
+
+
+@pytest.mark.asyncio
+async def test_brain_expoe_avisos_de_perfil_e_conflitos_no_system_prompt(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    shutil.copytree(VAULT_EXAMPLE, vault)
+    # Corrompe um campo de perfil.md e adiciona arquivo de conflito de sync
+    (vault / "perfil.md").write_text("---\nbriefing_matinal: '99:99'\n---\n", encoding="utf-8")
+    (vault / "agenda.sync-conflict-20261206.md").write_text("# conflito\n", encoding="utf-8")
+
+    settings = Settings(vault_dir=vault, data_dir=tmp_path / "data")
+    fake_client = _FakeClient(
+        responses=[SimpleNamespace(id="int_1", steps=[], output_text="Ok, anotado.")]
+    )
+    brain = AgentBrain(
+        settings=settings,
+        markdown_repo=MarkdownRepository(vault),
+        state_repo=StateRepository(settings.sqlite_path),
+        client=fake_client,  # type: ignore[arg-type]
+        clock=lambda: FIXED_NOW,
+    )
+
+    await brain.process_text("Oi")
+    sys_prompt = fake_client.interactions.calls[0]["system_instruction"]
+    assert "Avisos do Sistema" in sys_prompt
+    assert "briefing_matinal" in sys_prompt
+    assert "agenda.sync-conflict-20261206.md" in sys_prompt
+
+
+def test_build_system_prompt_injeta_timezone_regras_tdah_e_avisos() -> None:
+    """RF-CON-01 + RF-CON-04 + RN-08: prompt converte UTC para SP, inclui regras TDAH e avisos."""
+    # 2026-12-06 13:45 UTC == 2026-12-06 10:45 America/Sao_Paulo (domingo)
+    now_utc = datetime(2026, 12, 6, 13, 45, tzinfo=UTC)
+    profile = UserProfile(
+        tom="direto",
+        silencio_inicio=time(22, 30),
+        silencio_fim=time(7, 0),
+        raw_notes="Prefiro listas curtas.",
+    )
+
+    prompt_clean = build_system_prompt(now_utc, profile)
+    assert "2026-12-06 (domingo)" in prompt_clean
+    assert "10:45" in prompt_clean
+    assert "America/Sao_Paulo" in prompt_clean
+    assert "direto" in prompt_clean
+    assert "22:30 até 07:00" in prompt_clean
+    assert "Prefiro listas curtas." in prompt_clean
+    assert "português do Brasil" in prompt_clean
+    assert "uma pergunta por vez" in prompt_clean
+    assert "perfil.md` é somente leitura" in prompt_clean
+    assert "Avisos do Sistema" not in prompt_clean
+
+    prompt_with_alerts = build_system_prompt(
+        now_utc,
+        profile,
+        system_alerts=["agenda.md linha 4 inválida"],
+    )
+    assert "Avisos do Sistema" in prompt_with_alerts
+    assert "agenda.md linha 4 inválida" in prompt_with_alerts
+
+
+@pytest.mark.asyncio
+async def test_brain_fallback_output_vazio_e_injecao_de_historico(tmp_path: Path) -> None:
+    """RF-CON-03 + resiliência: output_text vazio retorna fallback amigável e histórico é injetado."""
+    vault = tmp_path / "vault"
+    shutil.copytree(VAULT_EXAMPLE, vault)
+    settings = Settings(vault_dir=vault, data_dir=tmp_path / "data")
+    state_repo = StateRepository(settings.sqlite_path)
+
+    fake_client = _FakeClient(
+        responses=[
+            SimpleNamespace(id="int_1", steps=[], output_text="   "),
+            SimpleNamespace(id="int_2", steps=[], output_text="Confirmado."),
+        ]
+    )
+    brain = AgentBrain(
+        settings=settings,
+        markdown_repo=MarkdownRepository(vault),
+        state_repo=state_repo,
+        client=fake_client,  # type: ignore[arg-type]
+        clock=lambda: FIXED_NOW,
+    )
+
+    reply1 = await brain.process_text("Oi")
+    assert reply1 == "Não consegui gerar uma resposta agora. Pode repetir?"
+
+    # Segunda mensagem deve receber o histórico recente do primeiro turno (RF-CON-03)
+    reply2 = await brain.process_text("E amanhã?")
+    assert reply2 == "Confirmado."
+    second_input = fake_client.interactions.calls[1]["input"]
+    assert "Histórico recente da conversa:" in second_input
+    assert "- Usuário: Oi" in second_input
+
+
+@pytest.mark.asyncio
+async def test_brain_respeita_limite_maximo_de_rodadas_de_tools(tmp_path: Path) -> None:
+    """RNF confiabilidade: loop de Function Calling nunca entra em loop infinito."""
+    vault = tmp_path / "vault"
+    shutil.copytree(VAULT_EXAMPLE, vault)
+    settings = Settings(vault_dir=vault, data_dir=tmp_path / "data")
+
+    infinite_call = SimpleNamespace(
+        type="function_call",
+        id="fc_loop",
+        name="ler_perfil",
+        arguments={},
+    )
+    # 1 chamada inicial + _MAX_TOOL_ROUNDS rodadas = _MAX_TOOL_ROUNDS + 1 respostas
+    responses = [
+        SimpleNamespace(id=f"int_{i}", steps=[infinite_call], output_text=None)
+        for i in range(_MAX_TOOL_ROUNDS + 1)
+    ]
+    fake_client = _FakeClient(responses=responses)
+    brain = AgentBrain(
+        settings=settings,
+        markdown_repo=MarkdownRepository(vault),
+        state_repo=StateRepository(settings.sqlite_path),
+        client=fake_client,  # type: ignore[arg-type]
+        clock=lambda: FIXED_NOW,
+    )
+
+    reply = await brain.process_text("Verifique meu perfil")
+    assert len(fake_client.interactions.calls) == _MAX_TOOL_ROUNDS + 1
+    assert reply == "Não consegui gerar uma resposta agora. Pode repetir?"
+
+
+@pytest.mark.asyncio
+async def test_brain_process_audio_file_payload_mime_historico_e_erros(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """RF-CON-02 + RN-07: áudio .ogg envia base64/MIME correto, não grava binário no histórico nem PII nos logs."""
+    vault = tmp_path / "vault"
+    shutil.copytree(VAULT_EXAMPLE, vault)
+    settings = Settings(vault_dir=vault, data_dir=tmp_path / "data")
+    state_repo = StateRepository(settings.sqlite_path)
+
+    audio_bytes = b"OggS-fake-opus-payload-12345"
+    audio_file = tmp_path / "mensagem.ogg"
+    audio_file.write_bytes(audio_bytes)
+
+    fake_client = _FakeClient(
+        responses=[SimpleNamespace(id="int_a1", steps=[], output_text="Entendi seu áudio.")]
+    )
+    brain = AgentBrain(
+        settings=settings,
+        markdown_repo=MarkdownRepository(vault),
+        state_repo=state_repo,
+        client=fake_client,  # type: ignore[arg-type]
+        clock=lambda: FIXED_NOW,
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="app"):
+        reply = await brain.process_audio_file(audio_file, caption="Boleto R$ 543,21")
+
+    assert reply == "Entendi seu áudio."
+    sent_input = fake_client.interactions.calls[0]["input"]
+    assert isinstance(sent_input, list)
+    assert sent_input[0]["type"] == "text"
+    assert "Boleto R$ 543,21" in sent_input[0]["text"]
+    assert sent_input[1] == {
+        "type": "audio",
+        "data": base64.b64encode(audio_bytes).decode("ascii"),
+        "mime_type": "audio/ogg",
+    }
+
+    # Histórico registra apenas referência curta do áudio (sem base64)
+    recent = state_repo.get_recent_messages()
+    assert recent[0]["content"] == "[Áudio: mensagem.ogg]"
+    assert "543,21" not in caplog.text
+
+    # Arquivo inexistente levanta FileNotFoundError
+    with pytest.raises(FileNotFoundError):
+        await brain.process_audio_file(tmp_path / "nao_existe.ogg")

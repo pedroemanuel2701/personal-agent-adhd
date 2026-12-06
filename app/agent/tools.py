@@ -338,6 +338,8 @@ class AgentToolkit:
         tipo: str | None = None,
         situacao: str = "pendentes",
         busca: str | None = None,
+        limite: int = 5,
+        mostrar_todos: bool = False,
     ) -> dict[str, Any]:
         """Consulta itens da agenda em ordem cronológica, separando com hora e sem hora (RF-ITM-07)."""
         now = self.now()
@@ -410,11 +412,25 @@ class AgentToolkit:
         com_hora.sort(key=lambda it: (it.due_date, it.due_time))  # type: ignore[arg-type,return-value]
         sem_hora.sort(key=lambda it: (it.due_date or date.max, it.title.lower()))
 
+        # RF-ITM-07 + RF-RIT-03: teto por seção (padrão N=5), salvo mostrar_todos=True
+        if not mostrar_todos and limite > 0:
+            com_hora_visiveis = com_hora[:limite]
+            com_hora_restantes = max(0, len(com_hora) - limite)
+            sem_hora_visiveis = sem_hora[:limite]
+            sem_hora_restantes = max(0, len(sem_hora) - limite)
+        else:
+            com_hora_visiveis = com_hora
+            com_hora_restantes = 0
+            sem_hora_visiveis = sem_hora
+            sem_hora_restantes = 0
+
         return {
             "status": "ok",
             "agora": now.isoformat(),
-            "com_hora": [_serialize_item(it, now) for it in com_hora],
-            "dia_inteiro_ou_sem_hora": [_serialize_item(it, now) for it in sem_hora],
+            "com_hora": [_serialize_item(it, now) for it in com_hora_visiveis],
+            "com_hora_restantes": com_hora_restantes,
+            "dia_inteiro_ou_sem_hora": [_serialize_item(it, now) for it in sem_hora_visiveis],
+            "sem_hora_restantes": sem_hora_restantes,
             "total": len(filtered),
             "parse_errors": [e.model_dump() for e in res.errors],
             "parse_warnings": [w.model_dump() for w in res.warnings],
@@ -936,6 +952,14 @@ class AgentToolkit:
                             "enum": ["pendentes", "atrasados", "concluidos", "cancelados", "todos"],
                         },
                         "busca": {"type": "string", "description": "Trecho do título."},
+                        "limite": {
+                            "type": "integer",
+                            "description": "Máximo de itens por seção (padrão 5, conforme RF-RIT-03).",
+                        },
+                        "mostrar_todos": {
+                            "type": "boolean",
+                            "description": "Use true quando o usuário pedir para ver todos os itens sem corte.",
+                        },
                     },
                 },
             },

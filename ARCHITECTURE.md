@@ -218,7 +218,7 @@ personal-agent-adhd/
 
 - **Data de validação:** 2026-12-06 | **Status:** **Concluída e validada**
 - **Ambiente:** Windows, Python `3.13.15` (`.venv`), `google-genai 3.7.0`, modelo `gemini-4-hydrogen`.
-- **Verificação:** `pytest` (**25/25 aprovados**) + `ruff check app tests` (**0 erros**) + 3 testes empíricos ponta a ponta (texto, áudio `.ogg` Opus pt-BR, escrita + `/undo` no CLI).
+- **Verificação:** `pytest` (**75/75 aprovados**, cobertura > 95% em `app/`) + `ruff check app tests` (**0 erros**) + 3 testes empíricos ponta a ponta (texto, áudio `.ogg` Opus pt-BR, escrita + `/undo` no CLI) + suíte de 22 casos críticos em `tests/eval_llm.py`.
 
 #### Decisões Arquiteturais Consolidadas na Fase 1
 

@@ -478,3 +478,155 @@ async def test_ler_perfil_e_dispatcher_execute_erros(toolkit: AgentToolkit) -> N
     res_bad_args, is_err_args = await toolkit.execute("ler_perfil", {"nao_existe": 123})
     assert is_err_args is True
     assert "Argumentos inválidos" in res_bad_args["message"]
+
+
+@pytest.mark.asyncio
+async def test_criar_tipos_completos_dia_inteiro_boleto_valor_e_passado_sem_hora(
+    toolkit: AgentToolkit,
+) -> None:
+    """RF-ITM-01 + RF-ITM-04 + RF-ITM-05: dia inteiro, boleto com valor e bloqueio de data passada sem hora."""
+    # Compromisso de dia inteiro
+    all_day = await toolkit.criar_item(
+        title="Aniversário Mãe",
+        tipo="compromisso",
+        data="2026-12-18",
+        dia_inteiro=True,
+    )
+    assert all_day["status"] == "ok"
+    assert "(dia inteiro)" in all_day["confirmacao_eco"]
+    assert all_day["item"]["dia_inteiro"] is True
+
+    # Boleto com valor -> eco inclui valor e is_critical=True automaticamente
+    boleto = await toolkit.criar_item(
+        title="Pagar Condomínio",
+        tipo="boleto",
+        data="2026-12-20",
+        valor="R$ 450,00",
+    )
+    assert boleto["status"] == "ok"
+    assert "R$ 450,00" in boleto["confirmacao_eco"]
+    assert boleto["item"]["critica"] is True
+
+    # Data só com dia no passado (sem hora) exige confirmação na criação e na edição
+    past_day = await toolkit.criar_item(
+        title="Boleto ontem",
+        tipo="boleto",
+        data="2026-12-05",
+    )
+    assert past_day["status"] == "needs_confirmation"
+    assert past_day["reason"] == "past_datetime"
+
+    past_edit = await toolkit.editar_item(
+        block_id=boleto["item"]["block_id"],
+        nova_data="2026-12-05",
+    )
+    assert past_edit["status"] == "needs_confirmation"
+
+
+@pytest.mark.asyncio
+async def test_editar_todos_atributos_e_validacoes_de_entrada(toolkit: AgentToolkit) -> None:
+    """RF-ITM-10: editar tipo, valor, crítica, local, obs, ignorar_silencio e erros de entrada."""
+    # j1k2l3 é 'Organizar mesa de trabalho | tarefa'
+    upd = await toolkit.editar_item(
+        block_id="j1k2l3",
+        novo_titulo="Pagar Taxa Mesa",
+        novo_tipo="boleto",
+        nova_data="2026-12-22",
+        novo_valor="R$ 80,00",
+        critica=True,
+        ignorar_silencio=True,
+        local="Banco",
+        obs="boleto em PDF",
+    )
+    assert upd["status"] == "ok"
+    assert upd["item"]["block_id"] == "j1k2l3"
+    assert upd["item"]["tipo"] == "boleto"
+    assert upd["item"]["valor"] == "R$ 80,00"
+    assert upd["item"]["ignorar_silencio"] is True
+    assert upd["item"]["local"] == "Banco"
+    assert upd["item"]["obs"] == "boleto em PDF"
+
+    # Erros de validação em editar_item e _resolve_item
+    assert (await toolkit.editar_item(block_id="nope99", novo_titulo="X"))["status"] == "not_found"
+    assert (await toolkit.editar_item())["status"] == "error"
+    assert (await toolkit.editar_item(block_id="j1k2l3", novo_tipo="foo"))["status"] == "error"
+    assert (await toolkit.editar_item(block_id="j1k2l3", nova_data="2026-02-30"))["status"] == "error"
+    assert (await toolkit.editar_item(block_id="j1k2l3", nova_hora="99:99"))["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_cancelamento_ambiguo_exige_confirmacao_e_nao_cancela(
+    toolkit: AgentToolkit,
+) -> None:
+    """RF-ITM-11 + RNF-SEG-06: cancelamento ambíguo nunca escolhe sozinho nem altera o arquivo."""
+    await toolkit.criar_item(title="Reunião Projeto Alpha", tipo="tarefa")
+    await toolkit.criar_item(title="Reunião Projeto Beta", tipo="tarefa")
+
+    before = toolkit.markdown_repo.agenda_path.read_text(encoding="utf-8")
+    amb = await toolkit.cancelar_item(busca="Reunião Projeto")
+    assert amb["status"] == "ambiguous"
+    assert len(amb["candidates"]) == 2
+    assert toolkit.markdown_repo.agenda_path.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.asyncio
+async def test_concluir_ja_concluido_por_busca_listar_todos_e_erros_visiveis(
+    toolkit: AgentToolkit,
+) -> None:
+    """RF-ITM-07 + RF-ITM-08 + RF-ITM-14: concluir já concluído por busca, situacao=todos e parse_errors."""
+    # 'Pagar Conta de Luz' já está concluído no vault.example
+    already = await toolkit.concluir_item(busca="Pagar Conta de Luz")
+    assert already["status"] == "already_completed"
+
+    # Cancela 1 item e adiciona 1 linha inválida manualmente no agenda.md
+    await toolkit.cancelar_item(block_id="j1k2l3")
+    with toolkit.markdown_repo.agenda_path.open("a", encoding="utf-8") as fh:
+        fh.write("- [ ] Linha malformada sem tipo nem data\n")
+
+    res_all = await toolkit.listar_itens(periodo="todos", situacao="todos", mostrar_todos=True)
+    statuses = {
+        it["status"] for it in res_all["com_hora"] + res_all["dia_inteiro_ou_sem_hora"]
+    }
+    assert statuses == {"pendente", "concluido", "cancelado"}
+    assert len(res_all["parse_errors"]) == 1
+    assert "Linha malformada" in res_all["parse_errors"][0]["raw_line"]
+
+
+@pytest.mark.asyncio
+async def test_janela_de_silencio_diurna_desabilitada_e_excecao(toolkit: AgentToolkit) -> None:
+    """RF-LEM-06: cobre silêncio diurno (start < end), desabilitado (start == end) e ignorar_silencio."""
+    # Janela diurna 13:00–15:00
+    toolkit.markdown_repo.perfil_path.write_text(
+        "---\nsilencio_inicio: '13:00'\nsilencio_fim: '15:00'\n---\n",
+        encoding="utf-8",
+    )
+    in_quiet = await toolkit.criar_item(
+        title="Consulta na soneca",
+        tipo="compromisso",
+        data="2026-12-08",
+        hora="14:00",
+    )
+    assert any("janela de silêncio" in n for n in in_quiet["notes"])
+
+    # Exceção explícita ignorar_silencio=True não gera aviso de silêncio
+    with_exc = await toolkit.criar_item(
+        title="Remédio urgente",
+        tipo="compromisso",
+        data="2026-12-08",
+        hora="14:00",
+        ignorar_silencio=True,
+    )
+    assert not any("janela de silêncio" in n for n in with_exc["notes"])
+
+    # Janela desabilitada (inicio == fim)
+    toolkit.markdown_repo.perfil_path.write_text(
+        "---\nsilencio_inicio: '22:00'\nsilencio_fim: '22:00'\n---\n",
+        encoding="utf-8",
+    )
+    no_quiet = await toolkit.criar_item(
+        title="Evento sem silêncio",
+        tipo="compromisso",
+        data="2026-12-08",
+        hora="22:00",
+    )
+    assert not any("janela de silêncio" in n for n in no_quiet["notes"])

@@ -1,7 +1,7 @@
-# Life Agent — Requisitos Funcionais (Regras de Negócio)
+# Pharos — Requisitos Funcionais (Regras de Negócio)
 
 - **Versão:** 0.1 (rascunho para validação)
-- **Data:** 2026-12-05
+- **Data:** 2026-12-06
 - **Base:** `ARCHITECTURE.md` e `ARCHITECTURE_REVIEW.md` (incluindo o veredito e os contra-argumentos)
 - **Escopo:** apenas **o que o sistema deve fazer** e **as regras que governam esse comportamento**. Tecnologia, infraestrutura e implementação estão fora deste documento.
 
@@ -9,7 +9,7 @@
 
 ## 1. Visão de Negócio
 
-O Life Agent é um assistente pessoal proativo para **uma única pessoa com TDAH**. Ele ajuda a não esquecer compromissos, boletos, tarefas e metas: **vai atrás do usuário**, cobra quando necessário e permite registrar tudo por mensagem de texto ou áudio, sem abrir aplicativo.
+O Pharos é um assistente pessoal proativo para **uma única pessoa com TDAH**. Ele ajuda a não esquecer compromissos, boletos, tarefas e metas: **vai atrás do usuário**, cobra quando necessário e permite registrar tudo por mensagem de texto ou áudio, sem abrir aplicativo.
 
 ### 1.1 Princípios de negócio
 
@@ -31,7 +31,7 @@ Estes princípios valem para todos os requisitos. Em caso de conflito ou dúvida
 | Termo | Definição |
 | :--- | :--- |
 | **Usuário** | A única pessoa autorizada a conversar com o agente. |
-| **Agente** | O assistente (Life Agent). |
+| **Agente** | O assistente (Pharos). |
 | **Item** | Unidade de agenda. Pode ser **compromisso**, **boleto** ou **tarefa**. |
 | **Compromisso** | Evento com data e hora marcadas. |
 | **Boleto** | Conta a pagar com data de vencimento. |

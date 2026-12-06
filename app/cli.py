@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from app.agent.brain import AgentBrain
+from app.agent.prompts import HELP_MESSAGE, is_help_command
 from app.agent.tools import AgentToolkit
 from app.config import get_settings
 from app.repositories.markdown_repo import MarkdownRepository
@@ -49,7 +50,7 @@ async def _run_cli() -> None:
 
     print("Pharos — CLI Local (Fase 1)")
     print(f"Vault: {settings.vault_dir.resolve()} | SQLite: {settings.sqlite_path.resolve()}")
-    print("Comandos: /agenda, /perfil, /undo, /audio <arquivo.ogg>, /sair\n")
+    print("Comandos: /agenda, /perfil, /undo, /audio <arquivo.ogg>, /ajuda, /sair\n")
 
     await _print_agenda_diagnostics(markdown_repo)
 
@@ -65,6 +66,13 @@ async def _run_cli() -> None:
         if user_input.lower() in {"/sair", "/exit", "/quit"}:
             print("Até mais!")
             break
+        if is_help_command(user_input):
+            cli_footer = (
+                "\nNo CLI local, você também pode usar /agenda, /perfil, /undo, "
+                "/audio <arquivo.ogg>, /ajuda e /sair."
+            )
+            print(f"\nAgente > {HELP_MESSAGE}{cli_footer}\n")
+            continue
         if user_input.lower() == "/agenda":
             await _print_agenda_diagnostics(markdown_repo)
             continue

@@ -1079,6 +1079,43 @@ class AgentToolkit:
             },
         ]
 
+    def _validate_tool_arguments(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> str | None:
+        """Valida argumentos contra o JSON Schema declarado antes da execução (RNF-IA-02)."""
+        if not isinstance(arguments, dict):
+            return f"Argumentos inválidos para '{name}': esperado objeto JSON."
+
+        decl = next((d for d in self.get_tool_declarations() if d["name"] == name), None)
+        if decl is None:
+            return f"Tool desconhecida: '{name}'."
+
+        params = decl.get("parameters", {})
+        properties: dict[str, dict[str, Any]] = params.get("properties", {})
+        required: list[str] = params.get("required", [])
+
+        for req_key in required:
+            if req_key not in arguments or arguments[req_key] is None:
+                return f"Parâmetro obrigatório ausente para '{name}': '{req_key}'."
+
+        for key, value in arguments.items():
+            if key not in properties:
+                return f"Parâmetro desconhecido para '{name}': '{key}'."
+            if value is None:
+                continue
+            prop_schema = properties[key]
+            expected_type = prop_schema.get("type")
+            if expected_type == "string" and not isinstance(value, str):
+                return f"Parâmetro '{key}' de '{name}' deve ser string."
+            if expected_type == "boolean" and not isinstance(value, bool):
+                return f"Parâmetro '{key}' de '{name}' deve ser booleano."
+            if expected_type == "integer" and (isinstance(value, bool) or not isinstance(value, int)):
+                return f"Parâmetro '{key}' de '{name}' deve ser inteiro."
+
+        return None
+
     async def execute(self, name: str, arguments: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         """Executa uma tool pelo nome e retorna (resultado_dict, is_error)."""
         handlers = {
@@ -1096,6 +1133,9 @@ class AgentToolkit:
         handler = handlers.get(name)
         if handler is None:
             return {"status": "error", "message": f"Tool desconhecida: '{name}'."}, True
+        validation_err = self._validate_tool_arguments(name, arguments)
+        if validation_err is not None:
+            return {"status": "error", "message": f"Argumentos inválidos: {validation_err}"}, True
         try:
             result = await handler(**arguments)
             is_err = result.get("status") == "error"

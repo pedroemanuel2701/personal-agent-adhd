@@ -379,9 +379,10 @@ async def test_metas_parser_erros_visiveis_auto_id_e_undo(tmp_path: Path) -> Non
     assert undo_create.success is True
     assert goal.block_id not in repo.metas_path.read_text(encoding="utf-8")
 
-    # Upsert (update) + undo restaura linha anterior intacta
+    # Upsert (update) + undo na meta com ID único auto-atribuído restaura linha anterior intacta
+    unique_id = res.assigned_ids[0]
     upd_goal, prev_upd, new_upd, _ = await repo.upsert_goal(
-        block_id="mdup01",
+        block_id=unique_id,
         status=GoalStatus.CONCLUIDA,
         progresso="100%",
     )
@@ -389,7 +390,7 @@ async def test_metas_parser_erros_visiveis_auto_id_e_undo(tmp_path: Path) -> Non
     undo_upd = await repo.apply_undo(
         UndoRecord(
             file_name="metas.md",
-            block_id="mdup01",
+            block_id=unique_id,
             operation="update",
             previous_line=prev_upd,
             new_line=new_upd,
@@ -535,3 +536,75 @@ def test_models_is_overdue_respeita_status_horario_e_timezone() -> None:
     goal_done = goal_late.model_copy(update={"status": GoalStatus.CONCLUIDA})
     assert goal_late.is_overdue(now_utc) is True
     assert goal_done.is_overdue(now_utc) is False
+
+
+@pytest.mark.asyncio
+async def test_serializacao_completa_agenda_meta_abandonada_e_vault_novo(tmp_path: Path) -> None:
+    """RF-ITM-01 + RF-MET-02 + SPEC_AGENDA: serialização completa de extras e criação em vault vazio."""
+    new_vault = tmp_path / "vault_inexistente"
+    repo = MarkdownRepository(new_vault)
+    assert repo.detect_sync_conflicts() == []
+    assert (await repo.read_agenda()).items == []
+
+    # Cria agenda.md e metas.md do zero com todos os campos opcionais
+    item, line, _ = await repo.create_agenda_item(
+        title="Tomar remédio",
+        item_type=ItemType.TAREFA,
+        due_date=date(2026, 12, 10),
+        due_time=time(8, 0),
+        critica=True,
+        ignorar_silencio=True,
+        local="Casa",
+        obs="tomar com água",
+        recorrencia="diaria",
+    )
+    assert "critica" in line
+    assert "ignorar-silencio" in line
+    assert "local: Casa" in line
+    assert "obs: tomar com água" in line
+    assert "recorrencia: diaria" in line
+
+    # clear_due_time e clear_due_date em update_agenda_item
+    upd1, _, _, _ = await repo.update_agenda_item(item.block_id, clear_due_time=True)
+    assert upd1.due_time is None and upd1.due_date == date(2026, 12, 10)
+    upd2, _, _, _ = await repo.update_agenda_item(item.block_id, clear_due_date=True)
+    assert upd2.due_date is None and upd2.due_time is None
+
+    # block_id inexistente levanta KeyError
+    with pytest.raises(KeyError):
+        await repo.update_agenda_item("zzz999", title="Não existe")
+
+    # Meta abandonada serializa com '- [-]'
+    goal, _, goal_line, _ = await repo.upsert_goal(
+        title="Meta pausada",
+        status=GoalStatus.ABANDONADA,
+    )
+    assert goal.status == GoalStatus.ABANDONADA
+    assert goal_line.startswith("- [-]")
+
+
+@pytest.mark.asyncio
+async def test_edicao_manual_externa_preservada_ao_atualizar_outro_item(tmp_vault: Path) -> None:
+    """RF-ITM-13 + RNF-DAD-02: edição manual em item B entre leitura e escrita de A nunca é sobrescrita."""
+    repo = MarkdownRepository(tmp_vault)
+
+    # Agente lê agenda inicialmente
+    initial = await repo.read_agenda()
+    assert any(it.block_id == "a1b2c3" for it in initial.items)
+
+    # Usuário edita manualmente outro item (^d4e5f6) e adiciona um item novo no Obsidian
+    raw = repo.agenda_path.read_text(encoding="utf-8")
+    raw = raw.replace("R$ 119,90", "R$ 129,90")
+    raw += "- [ ] Item criado no Obsidian | tarefa\n"
+    repo.agenda_path.write_text(raw, encoding="utf-8")
+
+    # Agente atualiza apenas ^a1b2c3 — releitura sob lock preserva todas as edições manuais
+    await repo.update_agenda_item("a1b2c3", local="Clínica Nova")
+
+    final = await repo.read_agenda()
+    assert final.errors == []
+    internet = next(it for it in final.items if it.block_id == "d4e5f6")
+    dentista = next(it for it in final.items if it.block_id == "a1b2c3")
+    assert internet.amount == "R$ 129,90"
+    assert dentista.local == "Clínica Nova"
+    assert any(it.title == "Item criado no Obsidian" for it in final.items)

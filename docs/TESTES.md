@@ -17,6 +17,9 @@ Guia enxuto e vivo de verificação por fase, pensado tanto para humanos quanto 
 
 # CLI local interativa (requer .env com GEMINI_API_KEY e vault/ local)
 .\.venv\Scripts\python.exe -m app.cli
+
+# Avaliação crítica contra a Gemini API real (22 casos pt-BR — RNF-IA-03 / RNF-USA-03)
+.\.venv\Scripts\python.exe -m tests.eval_llm
 ```
 
 ---
@@ -35,31 +38,56 @@ Guia enxuto e vivo de verificação por fase, pensado tanto para humanos quanto 
 
 | Arquivo | O que cobre |
 | :--- | :--- |
-| `tests/test_markdown_repo.py` | Parser estrito (`agenda.md`, `metas.md`, `perfil.md`), `^block_id` automático/duplicado, erros visíveis, conflitos `*.sync-conflict*`, escrita atômica, `apply_undo` validado e bloqueio de `\|` e `\n`. |
-| `tests/test_state_repo.py` | SQLite (`WAL`): ciclo de vida de `undo_log`, contador/limpeza de `snooze_until`, idempotência/reset de `sent_alerts` e janela cronológica de `conversation_history`. |
-| `tests/test_tools.py` | `AgentToolkit`: eco de data (`RF-ITM-04`), bloqueio de passado e criação tardia (`RF-ITM-05`), aviso de janela de silêncio (`RF-LEM-06`), desambiguação e prioridade de pendentes (`RF-ITM-08`), `adiar_lembrete` com/sem hora (`RF-ITM-09`), `invalid_state` em itens concluídos, `desfazer_ultima_acao` e `perfil.md` read-only. |
-| `tests/test_brain.py` | `AgentBrain`: não-bloqueio do event loop, loop de *Function Calling* multi-turno, persistência de `conversation_history` e ausência de PII nos logs (`caplog`). |
+| `tests/test_markdown_repo.py` | Parser estrito (`agenda.md`, `metas.md`, `perfil.md`), gramática completa, `^block_id` automático/duplicado, erros visíveis, conflitos `*.sync-conflict*`, escrita atômica, `apply_undo` validado (incluindo `metas.md`, item removido, arquivo ausente e registro inconsistente), YAML quebrado/não fechado/timezone inválido, `is_overdue` e bloqueio de `\|` e `\n`. |
+| `tests/test_state_repo.py` | SQLite (`WAL`): ciclo de vida e pilha LIFO de `undo_log`, contador/limpeza de `snooze_until`, idempotência/reset/isolamento de `sent_alerts` e `last_alert`, persistência após reinício, normalização de timezone (`America/Sao_Paulo`) e janela cronológica de `conversation_history`. |
+| `tests/test_tools.py` | `AgentToolkit`: eco de data (`RF-ITM-04`), bloqueio/confirmação de passado e criação tardia (`RF-ITM-05`), renomear preservando `sent_alerts` (`RF-ITM-06`), filtros completos e teto `N=5` em `listar_itens` (`RF-ITM-07`/`RF-RIT-03`), desambiguação/sugestões/limpeza de alertas ao concluir (`RF-ITM-08`), `adiar_lembrete` com/sem hora e virada de dia (`RF-ITM-09`), `editar_item` resetando alertas ao remarcar (`RF-ITM-10`), `cancelar_item` com `- [-]` e undo (`RF-ITM-11`), CRUD e undo de `metas.md` (`RF-MET-01..02`), `perfil.md` read-only e erros do dispatcher `execute`. |
+| `tests/test_brain.py` | `AgentBrain` e `prompts.py`: não-bloqueio do event loop, loop de *Function Calling* multi-turno com limite `_MAX_TOOL_ROUNDS`, injeção de histórico (`RF-CON-03`), fallback de `output_text` vazio, `build_system_prompt` com conversão UTC→SP e regras TDAH, `process_audio_file` (base64, MIME `.ogg`, legenda, histórico sem binário) e ausência de PII nos logs (`caplog`). |
+| `tests/test_cli.py` | CLI local (`app/cli.py` — `RNF-IMP-03`, `RNF-CAN-06` Fase 1, `RNF-USA-04`): diagnóstico de agenda (itens, auto-IDs, erros de parser, avisos, conflitos de sync) e invólucro fino sem credenciais (`ajuda`, `/ajuda`, `/agenda`, `/perfil`, `/undo`, `/audio`, `/sair`). |
+| `tests/test_nfr.py` | Requisitos Não Funcionais (`docs/REQUISITOS_NAO_FUNCIONAIS.md` v0.2): `RNF-SEG-04/06/08` (`SecretStr`, `.gitignore`/`.env.example`, conjunto fechado de tools, dado adversarial, injeção `\|`/`\n`, path traversal, logs sem PII), `RNF-PRI-03` (minimização enviada à IA), `RNF-DAD-01/02/04/05` (escrita atômica + rollback, 20 workers sob `asyncio.Lock`, trilha *append-only* sem texto cru do usuário), `RNF-DIS-07` (arquivo corrompido total/parcial), `RNF-IA-01/02/03` (virada de ano, validação de tipos/ausentes/limites, integridade do corpus de 22 casos críticos), `RNF-DES-03`/`RNF-ESC-01` (1.000 itens em `< 5 s`, áudio não-bloqueante), `RNF-MAN-01/02/04` (AST de dependências unidirecionais e zero chamadas diretas ao relógio fora de `config.py`, falha rápida) e `RNF-IMP-02/03` (troca de horário de verão, zero offset fixo, Markdown implícito vs. SQLite ISO-8601 e modo simulação sem credenciais). |
+| `tests/eval_llm.py` | **Avaliação sob demanda contra Gemini API real** (fora do `pytest` padrão): 22 casos críticos em pt-BR (6 informais, datas relativas, virada de mês/ano, ambiguidade `"sexta"` numa sexta e horários vagos, CRUD completo, `perfil.md` read-only e *prompt injection*). Suporta `--cases`, `--concurrency` e `--delay`. |
 
 ---
 
 ## 4. Rastreabilidade Requisito → Cobertura (Fase 1)
 
+### 4.1 Requisitos Funcionais (`RF-*`)
+
 | Requisito | Status | Cobertura Atual | Lacuna Conhecida (se houver) |
 | :--- | :---: | :--- | :--- |
-| `RF-ITM-01..03` | Parcial | `test_markdown_repo.py`, `test_tools.py` | — |
+| `RF-ITM-01..03` | Coberto | `test_markdown_repo.py`, `test_tools.py`, `test_brain.py` | Conversação multi-turno de esclarecimento depende de avaliação empírica com LLM |
 | `RF-ITM-04` (eco de data) | Coberto | `test_tools.py` + empírico CLI | — |
 | `RF-ITM-05` (passado / tardia) | Coberto | `test_tools.py` | — |
-| `RF-ITM-06` (ID estável) | Coberto | `test_markdown_repo.py` | Adicionar teste de aceite: renomear título **não** limpa `sent_alerts` |
-| `RF-ITM-07` (consulta) | Parcial | `test_tools.py` + empírico CLI | Testar filtros (`hoje`, `semana`, `atrasados`, `cancelados`) — teto `N=5` já coberto |
-| `RF-ITM-08` (concluir / ambiguidade) | Coberto | `test_tools.py` | Testar `suggestions` quando 0 matches |
+| `RF-ITM-06` (ID estável) | Coberto | `test_markdown_repo.py`, `test_tools.py` | — |
+| `RF-ITM-07` (consulta) | Coberto | `test_tools.py` + empírico CLI | — |
+| `RF-ITM-08` (concluir / ambiguidade) | Coberto | `test_tools.py`, `test_state_repo.py` | — |
 | `RF-ITM-09` (adiar × remarcar) | Coberto | `test_tools.py` | — |
-| `RF-ITM-10` (editar item) | Parcial | `test_markdown_repo.py` | Testar `editar_item` resetando `sent_alerts` ao mudar data/hora |
-| `RF-ITM-11` (cancelar item) | Parcial | `test_tools.py` | Testar `cancelar_item` gravando `- [-]` e saindo de pendentes |
-| `RF-ITM-12` / `RF-INT-05` (undo) | Coberto | `test_markdown_repo.py`, `test_state_repo.py`, `test_tools.py` + empírico CLI | Testar `apply_undo` em item removido à mão (whitelist e ID duplicado já cobertos) |
-| `RF-ITM-13..14` (edição manual / erros visíveis) | Coberto | `test_markdown_repo.py` | Testar concorrência (`asyncio.gather`) sob `asyncio.Lock` |
-| `RF-PER-01..03` (perfil read-only) | Coberto | `test_markdown_repo.py`, `test_tools.py` | Testar YAML quebrado/não fechado e timezone inválido |
-| `RF-CON-01, 03, 04` (tom / histórico) | Coberto | `test_brain.py`, `test_state_repo.py` | Testar `build_system_prompt` (`prompts.py`) e fallback de `output_text` vazio |
-| `metas.md` (base Fase 2) | Parcial | `test_markdown_repo.py` | Adicionar testes de `listar_metas` e `atualizar_meta` em `test_tools.py` |
+| `RF-ITM-10` (editar item) | Coberto | `test_markdown_repo.py`, `test_tools.py` | — |
+| `RF-ITM-11` (cancelar item) | Coberto | `test_tools.py`, `test_state_repo.py` | — |
+| `RF-ITM-12` / `RF-INT-05` (undo) | Coberto | `test_markdown_repo.py`, `test_state_repo.py`, `test_tools.py` + empírico CLI | — |
+| `RF-ITM-13..14` (edição manual / erros visíveis) | Coberto | `test_markdown_repo.py`, `test_nfr.py` | — |
+| `RF-PER-01..03` (perfil read-only / fallback) | Coberto | `test_markdown_repo.py`, `test_tools.py`, `test_brain.py` | — |
+| `RF-CON-01..04` (tom / áudio / histórico / incerteza) | Coberto | `test_brain.py`, `test_state_repo.py` + empírico áudio `.ogg` | — |
+| `RF-MET-01..02` (`metas.md`, base Fase 2) | Coberto | `test_markdown_repo.py`, `test_tools.py` | `RF-MET-03` (meta principal no briefing) entra na Fase 2 |
+
+### 4.2 Requisitos Não Funcionais (`docs/REQUISITOS_NAO_FUNCIONAIS.md` v0.2 — Fase 1)
+
+| Requisito | Status | Cobertura Atual | Lacuna / Escopo Futuro |
+| :--- | :---: | :--- | :--- |
+| `RNF-DAD-01` (escrita atômica) | Coberto | `test_nfr.py`, `test_markdown_repo.py` | — |
+| `RNF-DAD-02` (serialização / edição externa) | Coberto | `test_nfr.py`, `test_markdown_repo.py` | — |
+| `RNF-DAD-04` (trilha *append-only* sem msg crua) | Coberto | `test_nfr.py`, `test_state_repo.py` | Política de retenção de 90 dias entra na Fase 2 (`RNF-PRI-04`) |
+| `RNF-DAD-05` (formato aberto determinístico) | Coberto | `test_markdown_repo.py` | — |
+| `RNF-DIS-07` (falha segura leitura agenda) | Parcial | `test_nfr.py` (corrompido total/parcial sem sobrescrever) | Aviso proativo imediato no canal entra na Fase 2 |
+| `RNF-SEG-04` (gestão de segredos) | Coberto | `test_nfr.py` | — |
+| `RNF-SEG-06` (resistência a injeção / cancelamento ambíguo) | Coberto | `test_nfr.py`, `test_tools.py`, `test_markdown_repo.py` | Teste adversarial ponta a ponta com LLM real junto aos casos críticos (`RNF-IA-05`) |
+| `RNF-SEG-08` (logs sem dados sensíveis) | Coberto | `test_nfr.py`, `test_brain.py` | Mascaramento de telefone do canal entra na Fase 2 |
+| `RNF-PRI-03` (minimização enviada à IA) | Coberto | `test_nfr.py` | — |
+| `RNF-IA-01..02` (datas / esquema estrito / limite 6) | Coberto | `test_nfr.py`, `test_tools.py`, `test_brain.py` | — |
+| `RNF-USA-04` (vocabulário consistente / comando `ajuda`) | Coberto | `test_brain.py`, `test_cli.py` (`HELP_MESSAGE` determinístico, 0 chamadas LLM, formato WhatsApp) | — |
+| `RNF-IA-03` / `RNF-USA-03` (20–25 casos críticos, ≥ 5 informais) | Parcial | Suíte pronta em `tests/eval_llm.py` (22 casos, 6 informais) + validação estrutural em `test_nfr.py` | Execução completa bloqueada por cota Free Tier (`gemini-4-hydrogen`: 20 req/dia); rodar em Paid Tier ou em lotes (`--cases`) após reset |
+| `RNF-DES-03` / `RNF-ESC-01` (1.000 itens `< 5 s`) | Parcial | `test_nfr.py` (parser + async) | Incluir `rules.py` e não-sobreposição do scheduler na Fase 2 |
+| `RNF-MAN-01..04` (modularidade / relógio / ≥ 90% / falha rápida) | Coberto | `test_nfr.py` + `tests/` (**95,7% em `app/`**, **95,3% em `markdown_repo.py`**) | — |
+| `RNF-IMP-02..03` (HV + zero offset fixo / modo simulação) | Coberto | `test_nfr.py`, `test_cli.py`, `test_state_repo.py` | — |
 
 ---
 
@@ -68,7 +96,7 @@ Guia enxuto e vivo de verificação por fase, pensado tanto para humanos quanto 
 ### Fase 1 — Core Local (CLI) — **Validada em 2026-12-06**
 
 - **Ambiente:** Windows, Python `3.13.15` (`.venv`), `google-genai 3.7.0`, modelo **`gemini-4-hydrogen`** (Interactions API).
-- **Unitários + Lint:** `25 passed`, `ruff check app tests` sem erros.
+- **Unitários + RNFs + Lint:** `75 passed`, `ruff check app tests` sem erros, cobertura medida > **95%** em `app/`.
 
 | Teste Empírico | Entrada | Resultado & Decisão Gerada |
 | :--- | :--- | :--- |

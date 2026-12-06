@@ -13,7 +13,7 @@ from typing import Any
 
 from google import genai
 
-from app.agent.prompts import build_system_prompt
+from app.agent.prompts import HELP_MESSAGE, build_system_prompt, is_help_command
 from app.agent.tools import AgentToolkit
 from app.config import Settings, now_sp
 from app.repositories.markdown_repo import MarkdownRepository
@@ -89,6 +89,11 @@ class AgentBrain:
     async def process_text(self, user_message: str) -> str:
         """Processa uma mensagem de texto do usuário e retorna a resposta do agente."""
         now = self._clock()
+        if is_help_command(user_message):
+            self.state_repo.append_message("user", user_message, now=now)
+            self.state_repo.append_message("assistant", HELP_MESSAGE, now=now)
+            return HELP_MESSAGE
+
         system_instruction = await self._build_prompt_with_profile_alerts(now)
         history_prefix = self._build_history_prefix()
 

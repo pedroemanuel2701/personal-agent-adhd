@@ -1,6 +1,6 @@
-# Personal Agent (ADHD)
+# Pharos — Personal Agent (ADHD)
 
-Assistente pessoal proativo em Python para organização de **compromissos, boletos, tarefas e metas**, projetado para reduzir esquecimentos e cegueira temporal no TDAH.
+**Pharos** é um assistente pessoal proativo em Python para organização de **compromissos, boletos, tarefas e metas**, projetado para reduzir esquecimentos e cegueira temporal no TDAH.
 
 Ele **vai atrás de você** (lembretes com teto de insistência, briefing matinal e check-in noturno), aceita mensagens curtas e áudio via WhatsApp/Telegram e mantém seus dados legíveis em arquivos Markdown compatíveis com **Obsidian**.
 

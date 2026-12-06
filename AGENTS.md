@@ -11,6 +11,7 @@ Antes de propor mudanças ou escrever código, leia:
 
 ## 2. Regras Inegociáveis do Projeto
 
+- **Git (commit e push):** **Nunca** execute `git commit` nem `git push` (especialmente na `main`) por conta própria. Só commite ou dê push quando o usuário pedir explicitamente.
 - **Privacidade (repositório público):** Nunca commite `.env`, chaves de API, números de telefone reais, `vault/`, `data/` ou arquivos `.db`/`.sqlite*`. Use sempre `.env.example` e `vault.example/` com dados fictícios.
 - **Logs sem PII:** Nunca logue corpo de mensagens do usuário, valores de boletos, tokens ou headers de autenticação.
 - **Simplicidade (anti-over-engineering):** Monólito modular em Python rodando em **1 único worker do uvicorn** (para não duplicar o `APScheduler`). Não introduza Redis, Celery, filas distribuídas ou microserviços.

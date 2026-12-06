@@ -1,6 +1,29 @@
-# Agent Skills — Ambiente de Desenvolvimento
+# AGENTS.md — Guia para Agentes de IA
 
-Skills instaladas globalmente para apoiar o desenvolvimento do **Life Agent**:
+Este arquivo orienta qualquer agente de IA (ou nova sessão) trabalhando neste repositório.
+
+## 1. Leitura Obrigatória Antes de Codar
+
+Antes de propor mudanças ou escrever código, leia:
+1. [`ARCHITECTURE.md`](./ARCHITECTURE.md) — arquitetura, limites de escopo por fase e decisões fechadas.
+2. [`docs/SPEC_AGENDA.md`](./docs/SPEC_AGENDA.md) — contrato exato do `agenda.md` (parser estrito, block IDs `^xxxxxx`, escrita atômica).
+3. [`docs/REQUISITOS_FUNCIONAIS.md`](./docs/REQUISITOS_FUNCIONAIS.md) — regras de negócio e princípios para TDAH.
+
+## 2. Regras Inegociáveis do Projeto
+
+- **Privacidade (repositório público):** Nunca commite `.env`, chaves de API, números de telefone reais, `vault/`, `data/` ou arquivos `.db`/`.sqlite*`. Use sempre `.env.example` e `vault.example/` com dados fictícios.
+- **Logs sem PII:** Nunca logue corpo de mensagens do usuário, valores de boletos, tokens ou headers de autenticação.
+- **Simplicidade (anti-over-engineering):** Monólito modular em Python rodando em **1 único worker do uvicorn** (para não duplicar o `APScheduler`). Não introduza Redis, Celery, filas distribuídas ou microserviços.
+- **Nada se perde em silêncio:** Linhas inválidas em `.md` e arquivos de conflito (`*.sync-conflict*`) devem sempre gerar aviso visível. Em alertas, usar ordem `enviar → registrar` (*at-least-once*).
+- **Timezone explícito:** Sempre `zoneinfo.ZoneInfo("America/Sao_Paulo")`. Injete `now` nas funções de `rules.py` para manter testes determinísticos.
+- **`perfil.md` é read-only para a LLM no MVP:** O agente lê preferências, mas não altera `perfil.md`.
+- **Verificação:** Sempre escreva/rode testes unitários (`pytest`) para mudanças em parser, regras de alerta e estado SQLite.
+
+---
+
+## 3. Agent Skills Configuradas no Ambiente
+
+Skills instaladas globalmente para apoiar o desenvolvimento:
 
 | Skill | Pacote / Origem | Papel no Projeto |
 | :--- | :--- | :--- |

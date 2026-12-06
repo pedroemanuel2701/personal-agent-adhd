@@ -2,9 +2,9 @@
 
 Documentação consolidada de arquitetura e roadmap para um agente pessoal focado em organização de compromissos, horários, boletos e metas, com comunicação ativa via WhatsApp/Telegram e memória legível em Markdown (Obsidian).
 
-- **Status:** Arquitetura fechada (pós-revisão)
+- **Status:** Fase 1 concluída e validada (pronto para Fase 0 / Fase 2)
 - **Documentos relacionados:** `docs/REQUISITOS_FUNCIONAIS.md`, `docs/SPEC_AGENDA.md`, `AGENTS.md`
-- **Próximo passo:** Implementar Fase 1 (setup `pyproject.toml`, `markdown_repo.py` e testes unitários)
+- **Próximo passo:** Iniciar Fase 2 (motor proativo `rules.py`, atalhos curtos, rituais e canal em Docker) em paralelo à validação de canal da Fase 0
 
 ---
 
@@ -192,18 +192,84 @@ personal-agent-adhd/
 - [ ] **Fase 0 — Validação de canal (em paralelo à Fase 1; portão para a Fase 2):**
   - Cron mínimo disparando 1 mensagem proativa/dia na Evolution API (imagem Docker com versão fixada) por ~1 semana para medir estabilidade de sessão.
   - Decidir canal primário definitivo (WhatsApp vs. Telegram) com base nos dados reais.
-- [ ] **Fase 1 — Core Local (CLI):**
+- [x] **Fase 1 — Core Local (CLI):**
   - Especificação e parser estrito do `agenda.md` (tipos + block IDs `^xxxxxx`).
   - `markdown_repo.py` com escrita atômica e detecção de conflitos; `state_repo.py` com SQLite (`undo_log` validado por block ID).
   - Tools básicas (`agenda.md`, `metas.md`, `perfil.md` read-only) com `now`/TZ injetados, eco de data e desambiguação.
-  - Teste empírico de 15–30 min enviando um áudio `.ogg` (Opus) real do WhatsApp em pt-BR ao Gemini (define se haverá `ffmpeg` na Fase 2).
+  - Teste empírico enviando áudio `.ogg` (Opus 16kHz mono) em pt-BR ao Gemini — **validado nativamente (sem necessidade de `ffmpeg` na Fase 2)**.
 - [ ] **Fase 2 — Proatividade + Canal em Docker:**
   - `rules.py` com relógio injetável, escada fixa por tipo, janela de silêncio, catch-up consolidado e ordem `enviar → registrar`.
   - Atalhos determinísticos (`"ok"`, `"feito"`, `"30"`) via `last_alert`.
   - Rituais (horários via `perfil.md`) + paliativo *"criar boleto do próximo mês?"*.
   - Integração com o canal escolhido via `adapters/channel.py` em `docker-compose.yml` (1 worker uvicorn + Evolution API isolada).
-  - Suporte a áudio no canal (nativo ou com `ffmpeg`, conforme teste da Fase 1).
+  - Suporte a áudio nativo (`audio/ogg` Opus direto no Gemini, sem `ffmpeg`, conforme decisão da Fase 1).
 - [ ] **Fase 3 — Polimento e Produção 24/7:**
   - Recorrência com `python-dateutil` (`rrule`) e regras de modelagem definidas.
   - Escadas de escalonamento configuráveis via `perfil.md`.
   - Deploy 24/7 com backup periódico obrigatório do vault e heartbeat externo (`healthchecks.io` / `ntfy`).
+
+---
+
+## 9. Resultados de Testes por Fase
+
+### 9.1 Fase 1 — Core Local (CLI)
+
+- **Data de validação:** 2026-12-06
+- **Ambiente:** Windows, Python `3.13.15` (`.venv`), `google-genai 3.7.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `pyyaml 6.0.4`, `tzdata`, `pytest 9.2.0`, `pytest-asyncio 1.5.0`, `ruff 0.17.6`.
+- **Status:** **Concluída e validada** (unitários, lint e testes ponta a ponta de texto e áudio `.ogg` com API real).
+
+#### Decisões Arquiteturais Consolidadas na Fase 1
+
+1. **Interactions API + Modelo Atual (`gemini-4-hydrogen`):**
+   - Implementação sobre a **Interactions API** (`client.interactions.create` + schema `steps` com `function_call` e `function_result`) do SDK `google-genai >= 3.5.0`.
+   - Modelo padrão atualizado de `gemini-2.5-flash` (legado/depreciado) para **`gemini-4-hydrogen`** em `app/config.py` e `.env.example`.
+2. **Áudio `.ogg` (Opus) Nativo — Dispensa `ffmpeg` na Fase 2:**
+   - O teste empírico confirmou que o `gemini-4-hydrogen` aceita `audio/ogg` (Opus 16kHz mono 24kbps, padrão de áudio do WhatsApp) diretamente em base64 na Interactions API, compreende português do Brasil e dispara *Function Calling* no mesmo fluxo.
+   - **Impacto arquitetural:** o container da Fase 2 permanece mais leve e simples, sem dependência de transcodificação via `ffmpeg`.
+3. **Timezone Determinístico Multiplataforma:**
+   - Inclusão de `tzdata` como dependência explícita em `pyproject.toml` para garantir funcionamento consistente de `zoneinfo.ZoneInfo("America/Sao_Paulo")` tanto em Windows quanto em Linux/Docker.
+   - Injeção de `clock` (`Callable[[], datetime]`) em `AgentToolkit` e `AgentBrain`, mantendo toda a lógica temporal testável de forma determinística.
+4. **Privacidade e Segurança desde o MVP Local:**
+   - Segredos modelados com `pydantic.SecretStr` em `app/config.py`; `.env` verificado fora do rastreamento Git.
+   - Logs em `app/agent/brain.py` registram apenas metadados (`tool_call name=...`), sem corpo de mensagens, valores ou credenciais.
+
+#### Módulos Implementados
+
+| Arquivo | Responsabilidade Arquitetural |
+| :--- | :--- |
+| `pyproject.toml` | Empacotamento editável, dependências de runtime/dev, configuração `pytest` (`asyncio_mode = "auto"`) e `ruff`. |
+| `app/config.py` | `Settings` (`pydantic-settings`), `TZ_SP` (`America/Sao_Paulo`), `now_sp()` e caminhos de `vault/` e `data/state.sqlite3`. |
+| `app/models.py` | Modelos Pydantic de domínio (`AgendaItem`, `GoalItem`, `UserProfile`, `ParseError`, `ParseWarning`, `UndoRecord`, `UndoResult`) e serialização canônica para Markdown. |
+| `app/repositories/markdown_repo.py` | Parser estrito de `agenda.md` e `metas.md` (ordem flexível pós-título, `^block_id` automático, detecção de IDs duplicados e linhas inválidas visíveis), leitura *read-only* de `perfil.md` com fallback seguro, escrita atômica (`asyncio.Lock` + temp file + `os.replace`), detecção de `*.sync-conflict*` e `apply_undo` validado por `^block_id`. |
+| `app/repositories/state_repo.py` | Persistência SQLite (modo `WAL`) para `undo_log`, `snooze_until` (com contagem de adiamentos), `sent_alerts`, `last_alert` e `conversation_history` (janela curta). |
+| `app/agent/tools.py` | `AgentToolkit` com 10 tools (`criar_item`, `listar_itens`, `editar_item`, `concluir_item`, `cancelar_item`, `adiar_lembrete`, `desfazer_ultima_acao`, `listar_metas`, `atualizar_meta`, `ler_perfil`), eco explícito de data/dia da semana (`RF-ITM-04`), bloqueio de datas passadas sem confirmação (`RF-ITM-05`), aviso de janela de silêncio (`RF-LEM-06`) e desambiguação obrigatória (`RF-ITM-08`). |
+| `app/agent/prompts.py` | `build_system_prompt` com injeção de data, dia da semana, hora, fuso `America/Sao_Paulo`, janela de silêncio e diretrizes de comunicação para TDAH (`RF-CON-01`, `RF-CON-04`, `RF-PER-02`). |
+| `app/agent/brain.py` | `AgentBrain` orquestrando `google-genai` (`interactions.create`), loop de *Function Calling* (até 6 rodadas), histórico curto e suporte a entrada de texto (`process_text`) e áudio (`process_audio_file`). |
+| `app/cli.py` | Interface CLI local (`python -m app.cli`) com diagnósticos de parser/conflitos e comandos `/agenda`, `/perfil`, `/undo`, `/audio <arquivo.ogg>` e `/sair`. |
+
+#### Testes Automatizados e Qualidade de Código
+
+- **Suíte `pytest -v`:** **15/15 aprovados** em ~1,25s (zero warnings).
+  - `tests/test_markdown_repo.py` (6 testes):
+    - Parsing sem erros de `vault.example/` (`agenda.md`, `metas.md`, `perfil.md`).
+    - Ordem flexível de segmentos, preservação de cabeçalhos/comentários/notas, aviso de `recorrencia:` e atribuição automática de `^block_id`.
+    - Detecção visível de todas as classes de linhas inválidas de `SPEC_AGENDA.md §3` e de `^block_id` duplicado.
+    - Detecção de arquivos `*.sync-conflict*` sem sobrescrevê-los ou apagá-los.
+    - Escrita atômica (`create`/`update`), imutabilidade do `^block_id` e validação de `apply_undo` (aceita quando intacto; recusa com diagnóstico após edição manual).
+    - Fallback seguro de `perfil.md` ausente ou com campos inválidos, e herança de `silencio_inicio`/`silencio_fim` a partir de `dormir`/`acordar`.
+  - `tests/test_state_repo.py` (4 testes):
+    - Ciclo de vida de `undo_log`, contador incremental e limpeza de `snooze_until`, idempotência/reset de `sent_alerts` e janela deslizante cronológica de `conversation_history`.
+  - `tests/test_tools.py` (5 testes):
+    - Eco explícito de data/dia da semana e bloqueio de datas no passado sem confirmação.
+    - Aviso de criação tardia (`<= 60 min`) e alerta de horário dentro da janela de silêncio.
+    - Desambiguação obrigatória (`status="ambiguous"`) em buscas com múltiplos itens e idempotência ao concluir item já concluído.
+    - Separação entre adiar (`adiar_lembrete` não altera data do `.md`, bloqueia adiamento após vencimento e avisa no 3º adiamento) vs. remarcar.
+    - Reversão via `desfazer_ultima_acao` e garantia de que `perfil.md` é estritamente *read-only* para a LLM.
+- **Linter `ruff check app tests`:** **All checks passed!** (0 erros).
+
+#### Testes Empíricos Ponta a Ponta (API Real Gemini + `vault.example/`)
+
+| Cenário | Entrada | Execução Observada | Resultado |
+| :--- | :--- | :--- | :--- |
+| **Texto + Function Calling** | `"O que eu tenho na minha agenda?"` | `POST /v1/interactions` (`200 OK`) → `tool_call name=listar_itens` → `POST /v1/interactions` (`200 OK`). | **Aprovado:** listou pendentes em ordem cronológica separando itens com hora e sem hora (`RF-ITM-07`), omitiu item já concluído, respondeu em pt-BR curto e com 1 pergunta ao final (`RF-CON-01`). |
+| **Áudio `.ogg` (Opus) pt-BR** | Áudio `.ogg` (codec `libopus`, 16kHz, mono, 24kbps — padrão WhatsApp) com fala em pt-BR: *"O que eu tenho na minha agenda essa semana?"* | `POST /v1/interactions` (`200 OK`) com payload `audio/ogg` nativo → `tool_call name=listar_itens` (filtro semanal) → `POST /v1/interactions` (`200 OK`). | **Aprovado:** áudio compreendido nativamente sem `ffmpeg`, devolveu resumo do que entendeu (`RF-CON-02`) e filtrou apenas os itens da semana corrente. |

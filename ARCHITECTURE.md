@@ -3,7 +3,8 @@
 Documentação consolidada de arquitetura e roadmap para um agente pessoal focado em organização de compromissos, horários, boletos e metas, com comunicação ativa via WhatsApp/Telegram e memória legível em Markdown (Obsidian).
 
 - **Status:** Arquitetura fechada (pós-revisão)
-- **Próximo passo:** Especificação do contrato do `agenda.md`
+- **Documentos relacionados:** `docs/REQUISITOS_FUNCIONAIS.md`, `docs/SPEC_AGENDA.md`, `AGENTS.md`
+- **Próximo passo:** Implementar Fase 1 (setup `pyproject.toml`, `markdown_repo.py` e testes unitários)
 
 ---
 
@@ -103,18 +104,23 @@ Documentação consolidada de arquitetura e roadmap para um agente pessoal focad
 ## 5. Estrutura de Pastas
 
 ```text
-life-agent/
+personal-agent-adhd/
+├── pyproject.toml            # Dependências, pytest e configuração do projeto Python
 ├── docker-compose.yml        # FastAPI (1 worker) + Evolution API (versão fixada, rede interna)
 ├── .env.example              # Modelo público com placeholders (NUNCA commitar o .env real)
 ├── .gitignore                # Bloqueia .env, vault/, data/, *.db, *.sqlite3, logs/
 ├── AGENTS.md                 # Configuração de Agent Skills do ambiente de dev
 ├── ARCHITECTURE.md           # Este documento
+├── docs/
+│   ├── REQUISITOS_FUNCIONAIS.md
+│   └── SPEC_AGENDA.md        # Contrato formal de leitura/escrita do agenda.md
 ├── vault.example/            # Exemplos fictícios para documentação e testes (versionado)
 │   ├── agenda.md
 │   ├── metas.md
 │   └── perfil.md
 ├── vault/                    # [IGNORADO NO GIT] Seu vault real (ou montado via VAULT_DIR)
 ├── data/                     # [IGNORADO NO GIT] SQLite com estado e histórico real (via DATA_DIR)
+├── tests/                    # Testes unitários (parser, rules.py com relógio injetado, undo)
 └── app/
     ├── main.py               # Inicializa FastAPI + Scheduler (lifespan)
     ├── config.py             # Settings (Pydantic lendo tudo de variáveis de ambiente)
@@ -156,13 +162,13 @@ life-agent/
 
 ### 6.2 Motor Reativo (Webhook + Atalhos + Tools)
 1. `POST /webhook` valida o token secreto e a **whitelist do remetente** (apenas seu número/ID autorizado).
-2. **Camada de atalhos determinísticos (sem LLM):** Se a mensagem for curta (`"ok"`, `"feito"`, `"30"`) e houver um `last_alert` recente no SQLite, executa conclusão ou adiamento diretamente com latência zero.
+2. **Camada de atalhos determinísticos (sem LLM):** Se a mensagem for curta (`"ok"`/`"vi"` para **ciência**, `"feito"`/`"paguei"` para **conclusão**, `"30"`/`"adia 1h"` para **adiamento**) e houver um `last_alert` recente no SQLite, executa a ação diretamente com latência zero.
 3. **Processamento via LLM (`google-genai`):**
    - Injeta data, hora e timezone atuais (`America/Sao_Paulo`) em todo prompt.
    - **Confirmação explícita:** Toda criação/edição ecoa a data interpretada na resposta (*"Anotado: sexta, 11/12 às 18h"*).
    - **Desambiguação obrigatória:** Se uma busca casar com mais de um item, pergunta ao usuário em vez de escolher sozinho.
    - **Paliativo de recorrência (pré-Fase 3):** Ao concluir um item do tipo `boleto`, pergunta se deseja criar o do próximo mês.
-   - **Tools principais:** `criar_item`, `listar_itens`, `concluir_item`, `adiar_lembrete`, `desfazer_ultima_acao`, `atualizar_meta`, `ler_perfil`.
+   - **Tools principais:** `criar_item`, `listar_itens`, `editar_item`, `concluir_item`, `cancelar_item`, `adiar_lembrete`, `desfazer_ultima_acao`, `atualizar_meta`, `ler_perfil`.
 
 ---
 

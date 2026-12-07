@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -89,17 +90,17 @@ def test_clear_alerts_for_item_isola_por_block_id_e_resolve_last_alert(tmp_path:
     repo = StateRepository(db_path)
     now = datetime(2026, 12, 6, 14, 0, tzinfo=TZ_SP)
 
-    repo.record_sent_alert("item01", "1h_before", now=now)
-    repo.record_sent_alert("item02", "1h_before", now=now)
     repo.set_snooze("item01", now + timedelta(minutes=30), now=now)
     repo.set_snooze("item02", now + timedelta(minutes=30), now=now)
+    repo.record_sent_alert("item01", "1h_before", now=now + timedelta(minutes=1))
+    repo.record_sent_alert("item02", "1h_before", now=now + timedelta(minutes=1))
 
     repo.clear_alerts_for_item("item01", now=now + timedelta(minutes=5))
 
     assert repo.get_snooze("item01") is None
     assert repo.get_snooze("item02") is not None
 
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         rows = dict(
             conn.execute("SELECT block_id, resolved_at FROM last_alert").fetchall()
         )

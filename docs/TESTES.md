@@ -12,8 +12,17 @@ Guia enxuto e vivo de verificação por fase, pensado tanto para humanos quanto 
 # Suíte completa de testes unitários (determinísticos, sem chamadas externas)
 .\.venv\Scripts\pytest.exe -v
 
+# Suíte com medição de cobertura (meta >= 90% nos módulos determinísticos e Fase 2)
+.\.venv\Scripts\pytest.exe -v --cov=app --cov-report=term-missing
+
+# Apenas os testes da Fase 2
+.\.venv\Scripts\pytest.exe -m fase2 -v
+
 # Linter / qualidade estática
 .\.venv\Scripts\ruff.exe check app tests
+
+# Subir servidor FastAPI + Scheduler local (1 único worker uvicorn obrigatório!)
+.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 # CLI local interativa (requer .env com GEMINI_API_KEY e vault/ local)
 .\.venv\Scripts\python.exe -m app.cli
@@ -45,6 +54,13 @@ Guia enxuto e vivo de verificação por fase, pensado tanto para humanos quanto 
 | `tests/test_cli.py` | CLI local (`app/cli.py` — `RNF-IMP-03`, `RNF-CAN-06` Fase 1, `RNF-USA-04`): diagnóstico de agenda (itens, auto-IDs, erros de parser, avisos, conflitos de sync) e invólucro fino sem credenciais (`ajuda`, `/ajuda`, `/agenda`, `/perfil`, `/undo`, `/audio`, `/sair`). |
 | `tests/test_nfr.py` | Requisitos Não Funcionais (`docs/REQUISITOS_NAO_FUNCIONAIS.md` v0.2): `RNF-SEG-04/06/08` (`SecretStr`, `.gitignore`/`.env.example`, conjunto fechado de tools, dado adversarial, injeção `\|`/`\n`, path traversal, logs sem PII), `RNF-PRI-03` (minimização enviada à IA), `RNF-DAD-01/02/04/05` (escrita atômica + rollback, 20 workers sob `asyncio.Lock`, trilha *append-only* sem texto cru do usuário), `RNF-DIS-07` (arquivo corrompido total/parcial), `RNF-IA-01/02/03` (virada de ano, validação de tipos/ausentes/limites, integridade do corpus de 22 casos críticos), `RNF-DES-03`/`RNF-ESC-01` (1.000 itens em `< 5 s`, áudio não-bloqueante), `RNF-MAN-01/02/04` (AST de dependências unidirecionais e zero chamadas diretas ao relógio fora de `config.py`, falha rápida) e `RNF-IMP-02/03` (troca de horário de verão, zero offset fixo, Markdown implícito vs. SQLite ISO-8601 e modo simulação sem credenciais). |
 | `tests/eval_llm.py` | **Avaliação sob demanda contra Gemini API real** (fora do `pytest` padrão): 22 casos críticos em pt-BR (6 informais, datas relativas, virada de mês/ano, ambiguidade `"sexta"` numa sexta e horários vagos, CRUD completo, `perfil.md` read-only e *prompt injection*). Suporta `--cases`, `--concurrency` e `--delay`. |
+| `tests/test_rules.py` *(Fase 2)* | `app/proactive/rules.py`: escadas fixas por tipo (`RF-LEM-01`, `D-03` boleto anterior às 09:00, `D-12`), criação tardia (`RF-ITM-05`), snooze (`RF-LEM-04`), teto 2 tentativas + `"não confirmado"` (`RF-LEM-05`), janela de silêncio, liberação consolidada e exceção (`RF-LEM-06`), catch-up 2h/10 alertas → 1 msg (`RF-LEM-08`), boleto atrasado (`RF-LEM-09`), ritual perdido (`RF-RIT-04/05`), formato ≤ 300/1200 chars (`RNF-USA-01/02`), 1.000 itens `< 5 s` (`RNF-DES-03`/`RNF-ESC-01`) e pureza AST sem I/O (`RNF-MAN-01/02`). |
+| `tests/test_rituals.py` *(Fase 2)* | `app/proactive/rituals.py`: briefing na ordem das 5 seções, dia livre, dia inteiro, warnings de perfil e pendências (`RF-RIT-01`), check-in noturno com antecipação de amanhã (`RF-RIT-02`), teto `N=5` (`RF-RIT-03`), unificação com recuperação (`RF-RIT-04`), meta principal (`RF-MET-03`), boleto atrasado (`RF-LEM-09`), avisos de sync/parse (`RF-INT-01`/`RF-ITM-14`) e fallback determinístico sem IA em `AgentBrain.polish_ritual_text` (`RNF-DIS-06`). |
+| `tests/test_shortcuts.py` *(Fase 2)* | `app/agent/shortcuts.py`: ciência vs. conclusão vs. adiar (`RF-LEM-02`, `D-01`), validade 2h, desambiguação de múltiplos alertas e confirmação de alerta expirado (`RF-LEM-03`, `D-11`), aviso de silêncio no snooze e 3º adiamento neutro (`RF-LEM-04/10`), paliativo boleto próximo mês + virada de ano/dia 31 (`RF-REC-05`, `D-08`). |
+| `tests/test_scheduler.py` *(Fase 2)* | `app/proactive/scheduler.py`: `enviar → registrar` e reinício (`RF-LEM-07`/`RNF-DIS-04`), backoff `30s → 2m → 10m` e promoção para recuperação (`RNF-DIS-05`), proteção contra sobreposição (`RNF-DES-03`), `InstanceLock` exclusivo (`RNF-DIS-03`), agenda corrompida com aviso imediato (`RNF-DIS-07`), briefing perdido unificado (`RF-RIT-04`), 24h com zero chamadas IA e logs sem PII (`RNF-CUS-02`, `RNF-OBS-01`, `RNF-SEG-08`), 20 alertas consolidados sem rajada (`RNF-CAN-02`) e marcação de `"não confirmado"`. |
+| `tests/test_channel.py` *(Fase 2)* | `app/adapters/channel.py` e `app/adapters/telegram.py`: conformidade `MessagingChannel` (`InMemoryChannel` + `TelegramChannel`, `RNF-CAN-06`), `ProactivePacer` 2s + 5/min (`RNF-CAN-02`), `sanitize_channel_text` + HTML seguro (`RNF-USA-02`), texto/voz `.ogg`/áudio/grupo/bot (`RF-CON-02`, `RNF-SEG-02`), `get_updates` (polling), dry-run, erros HTTP/API e token nunca nos logs (`RNF-SEG-04/08`). |
+| `tests/test_webhook.py` *(Fase 2)* | `app/api/webhook.py` e `app/main.py`: token secreto `hmac.compare_digest` (`RNF-SEG-01`), JSON inválido/ignorado, whitelist/grupo/bot (`RF-ACE-01`/`RNF-SEG-02`), deduplicação e processamento serial em ordem (`RNF-CAN-03`), resposta `< 2 s` com IA lenta (`RNF-CAN-04`), rate limit 20/min com aviso único (`RNF-SEG-07`), áudio em memória sem sobra em disco (`RF-CON-02`/`RNF-PRI-04`), `/health` 200/503 (`RNF-OBS-03`), `/docs` desabilitado em produção (`RNF-SEG-03`) e loop opcional `TELEGRAM_MODE=polling`. |
+| `tests/test_nfr_fase2.py` *(Fase 2)* | RNFs transversais da Fase 2: `compare_digest` (`RNF-SEG-01`), mascaramento de ID e JSON estruturado (`RNF-SEG-08`/`RNF-OBS-01`), limpeza de retenção 90d/7d (`RNF-PRI-04`), 2 retries com backoff e zero escrita parcial (`RNF-DIS-06`/`RNF-IA-06`), áudio > 2 min rejeitado (`RNF-IA-04`), orçamento IA 80%/100% mantendo atalhos (`RNF-CUS-01`/`RNF-SEG-07`) e falha rápida `validate_runtime_config` (`RNF-MAN-04`). |
 
 ---
 
@@ -108,10 +124,15 @@ Guia enxuto e vivo de verificação por fase, pensado tanto para humanos quanto 
 - [x] Canal primário definido como **Telegram Bot API oficial** (dispensa teste de 7 dias da Evolution API; WhatsApp permanece como adaptador opcional futuro via `adapters/channel.py`).
 - [x] Sincronização do vault definida como **Syncthing** (`RNF-IMP-04` / `N-03`).
 
-### Fase 2 — Proatividade + Canal em Docker *(Pendente)*
-- [ ] Testes determinísticos de `rules.py` com relógio injetado: escadas por tipo, teto de 2 tentativas, janela de silêncio, catch-up consolidado (simulação de 2h de queda com 10 alertas → 1 mensagem) e ordem `enviar → registrar` (falha de envio não consome alerta).
-- [ ] Testes de atalhos curtos (`"ok"`, `"feito"`, `"30"`) via `last_alert` e validade de 2h.
-- [ ] Testes de segurança do webhook (`WEBHOOK_SECRET` + whitelist `RF-ACE-01`).
+### Fase 2 — Proatividade + Canal Telegram — **Validada em testes automatizados em 2026-12-07**
+- **Ambiente:** Windows, Python `3.13.15` (`.venv`), `FastAPI 0.165.2`, `uvicorn 0.55.0`, `APScheduler 3.11.3`, `httpx 0.29.0`.
+- **Unitários + Integração + RNFs + Lint:** `136 passed` (`0 failed`, `0 warnings`), `ruff check app tests` sem erros, cobertura global **95%** em `app/` (`rules.py` 96%, `rituals.py` 96%, `scheduler.py` 90%, `shortcuts.py` 93%, `channel.py` 96%, `telegram.py` 96%, `webhook.py` 93%, `main.py` 83%, `state_repo.py` 97%, `brain.py` 93%, `logging_config.py` 97%).
+- [x] Todos os cenários obrigatórios da Fase 2 (`RNF-MAN-03`) aprovados: escadas por tipo (`D-03`), teto 2 tentativas + `"não confirmado"`, janela de silêncio (noturna, diurna e desabilitada) + exceção + liberação consolidada + resposta reativa normal durante silêncio (`RF-LEM-06`), queda de 2h com 10 alertas → 1 mensagem, `enviar → registrar` com falha de envio + queda entre envio e registro (`RNF-DIS-04`) + backoff `30s/2m/10m`, reinício, `InstanceLock`, sobreposição de ciclo, agenda corrompida, mensagem duplicada, IA fora do ar com fallback determinístico, atalhos curtos 2h + paliativo boleto próximo mês, conformidade `MessagingChannel`, `POST /webhook` `< 2 s` + `TELEGRAM_MODE=polling`, lifespan com `APScheduler` + `/health` 200/503 (tick recente/stale/lock ocupado) e zero PII/tokens em logs.
+- [x] **Smoke test empírico real na Telegram Bot API (`RNF-CAN-01`, 2026-12-07):** validado com bot real em `TELEGRAM_MODE=polling`:
+  - `getMe` (`200 OK`) e `GET /health` real (`200 OK`: `process`, `scheduler`, `vault`, `state_db`, `channel` todos `True`).
+  - Recebimento real de mensagem de texto (`"Oq tenho na minha agenda?"`), captura de whitelist (`ALLOWED_TELEGRAM_USER_ID` mascarado nos logs JSON sem PII) e resposta entregue de volta ao usuário.
+  - Contingência real `RNF-DIS-06` + `RNF-IA-06` comprovada em produção: durante pico transitório `503 service_unavailable` em `gemini-4-hydrogen`, o agente aplicou retries, devolveu fallback amigável sem escrita parcial e entregou o **briefing matinal determinístico** (`161 chars`, 0 chamadas IA) normalmente no Telegram.
+- [ ] Smoke test de envio de nota de voz `.ogg` pelo chat real do Telegram *(áudio `.ogg`/Opus pt-BR já validado empiricamente no Gemini na Fase 1; falta apenas gravar 1 áudio real no bot quando conveniente)*.
 
 ### Fase 3 — Polimento e Produção 24/7 *(Pendente)*
 - [ ] Testes de recorrência (`rrule`, dia 31 em meses menores, exceção em ocorrência única) e heartbeat externo.

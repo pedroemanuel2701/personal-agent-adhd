@@ -587,11 +587,30 @@ class AgentToolkit:
         )
         self.state_repo.clear_alerts_for_item(updated.block_id, now=now)
 
+        # RF-REC-05: paliativo de recorrência para boletos — perguntar se cria o do próximo mês
+        extra_fields: dict[str, Any] = {}
+        if updated.item_type == ItemType.BOLETO and updated.due_date is not None:
+            self.state_repo.set_pending_confirmation(
+                "next_month_boleto",
+                {
+                    "block_id": updated.block_id,
+                    "title": updated.title,
+                    "due_date": updated.due_date.isoformat(),
+                    "due_time": updated.due_time.strftime("%H:%M") if updated.due_time else None,
+                    "amount": updated.amount,
+                    "obs": updated.obs,
+                },
+                expires_at=now + timedelta(hours=2),
+                now=now,
+            )
+            extra_fields["perguntar_proximo_mes"] = "Criar o do próximo mês?"
+
         return {
             "status": "ok",
             "message": f"Item '{updated.title}' marcado como concluído.",
             "item": _serialize_item(updated, now),
             "sync_conflicts": conflicts,
+            **extra_fields,
         }
 
     async def cancelar_item(

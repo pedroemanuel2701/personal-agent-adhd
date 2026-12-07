@@ -9,17 +9,22 @@ description = "Assistente pessoal proativo para TDAH com memória em Markdown (O
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "apscheduler>=3.10.4,<4.0",
+    "fastapi>=0.115.0",
     "google-genai>=3.5.0",
+    "httpx>=0.28.0",
     "pydantic>=2.10.0",
     "pydantic-settings>=2.7.0",
     "pyyaml>=6.0.2",
     "tzdata>=2024.2",
+    "uvicorn>=0.34.0",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.25.0",
+    "pytest-cov>=6.0.0",
     "ruff>=0.9.0",
 ]
 
@@ -33,6 +38,9 @@ include = ["app*"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "fase2: testes da Fase 2 (proatividade, rituais, atalhos, canal e webhook)",
+]
 
 [tool.ruff]
 line-length = 100

@@ -2,9 +2,9 @@
 
 Documentação consolidada de arquitetura e roadmap para um agente pessoal focado em organização de compromissos, horários, boletos e metas, com comunicação ativa via WhatsApp/Telegram e memória legível em Markdown (Obsidian).
 
-- **Status:** Fase 1 concluída e validada; canal primário (**Telegram**) e sync (**Syncthing**) definidos — pronto para Fase 2
+- **Status:** Fase 2 concluída e validada (136/136 testes, 0 warnings, cobertura 95% + smoke test real de texto, briefing determinístico e `/health 200` no Telegram); pronta para evoluir à Fase 3
 - **Documentos relacionados:** `docs/REQUISITOS_FUNCIONAIS.md`, `docs/REQUISITOS_NAO_FUNCIONAIS.md`, `docs/SPEC_AGENDA.md`, `docs/TESTES.md`, `AGENTS.md`
-- **Próximo passo:** Iniciar Fase 2 (motor proativo `rules.py`, atalhos curtos, rituais e integração com Telegram Bot API via `adapters/channel.py`)
+- **Próximo passo:** Smoke test real com Bot Token do Telegram (`TELEGRAM_MODE=polling` local ou `POST /webhook` em produção) e iniciar Fase 3 (recorrência `rrule`, escadas no `perfil.md` e deploy 24/7 com heartbeat externo)
 
 ---
 
@@ -197,12 +197,12 @@ personal-agent-adhd/
   - `markdown_repo.py` com escrita atômica e detecção de conflitos; `state_repo.py` com SQLite (`undo_log` validado por block ID).
   - Tools básicas (`agenda.md`, `metas.md`, `perfil.md` read-only) com `now`/TZ injetados, eco de data e desambiguação.
   - Teste empírico enviando áudio `.ogg` (Opus 16kHz mono) em pt-BR ao Gemini — **validado nativamente (sem necessidade de `ffmpeg` na Fase 2)**.
-- [ ] **Fase 2 — Proatividade + Canal Telegram:**
-  - `rules.py` com relógio injetável, escada fixa por tipo, janela de silêncio, catch-up consolidado e ordem `enviar → registrar`.
-  - Atalhos determinísticos (`"ok"`, `"feito"`, `"30"`) via `last_alert`.
-  - Rituais (horários via `perfil.md`) + contingência determinística se a IA falhar + paliativo *"criar boleto do próximo mês?"*.
-  - Integração com **Telegram Bot API** via `adapters/channel.py` + FastAPI (1 único worker uvicorn, leve para rodar localmente ou em VPS).
-  - Suporte a áudio nativo (`audio/ogg` Opus do Telegram direto no Gemini, sem `ffmpeg`, conforme decisão da Fase 1).
+- [x] **Fase 2 — Proatividade + Canal Telegram:**
+  - `rules.py` puro (zero I/O, relógio injetável) com escada fixa por tipo, janela de silêncio, liberação/catch-up consolidado e teto de 2 tentativas (`"não confirmado"`).
+  - Atalhos determinísticos (`"ok"`, `"feito"`, `"30"`, `"adia 1h"`, `"às 15h"`) via `last_alert` (validade 2h + desambiguação) e paliativo *"criar boleto do próximo mês?"* (`RF-REC-05`).
+  - Rituais determinísticos por padrão (`USE_LLM_FOR_RITUALS=false`, com fallback automático caso polimento por IA seja ativado), horários via `perfil.md`, teto `N=5` e avisos de parser/conflitos.
+  - Integração com **Telegram Bot API** via `adapters/channel.py` + `adapters/telegram.py` + FastAPI (1 único worker uvicorn, `POST /webhook` padrão + modo opcional `TELEGRAM_MODE=polling` para dev local, `GET /health`, `APScheduler` com `InstanceLock`, ordem `enviar → registrar` e retries com backoff `30s/2m/10m`).
+  - Suporte a áudio nativo (`audio/ogg` Opus do Telegram em memória direto no Gemini, sem `ffmpeg` nem sobra em disco).
 - [ ] **Fase 3 — Polimento e Produção 24/7:**
   - Recorrência com `python-dateutil` (`rrule`) e regras de modelagem definidas.
   - Escadas de escalonamento configuráveis via `perfil.md`.
@@ -230,3 +230,20 @@ personal-agent-adhd/
 #### Módulos Entregues na Fase 1
 
 `pyproject.toml`, `app/config.py`, `app/models.py`, `app/repositories/markdown_repo.py`, `app/repositories/state_repo.py`, `app/agent/tools.py`, `app/agent/prompts.py`, `app/agent/brain.py`, `app/cli.py` e suíte `tests/` (`test_markdown_repo.py`, `test_state_repo.py`, `test_tools.py`, `test_brain.py`).
+
+### 9.2 Fase 2 — Proatividade + Canal Telegram
+
+- **Data de validação:** 2026-12-07 | **Status:** **Concluída e validada** *(136/136 testes + smoke test real na Telegram Bot API: `getMe` 200, `/health` 200, recebimento/envio de texto, briefing determinístico e contingência `RNF-DIS-06` validada ao vivo durante 503 transitório do Gemini)*
+- **Ambiente:** Windows, Python `3.13.15` (`.venv`), `FastAPI 0.165.2`, `uvicorn 0.55.0`, `APScheduler 3.11.3`, `httpx 0.29.0`.
+- **Verificação:** `pytest` (**136/136 aprovados**, 0 warnings, cobertura global **95%** em `app/`, todos os módulos da Fase 2 ≥ 90%: `rules.py` 96%, `rituals.py` 96%, `scheduler.py` 90%, `shortcuts.py` 93%, `channel.py` 96%, `telegram.py` 96%, `webhook.py` 93%, `state_repo.py` 97%) + `ruff check app tests` (**0 erros**).
+
+#### Decisões Arquiteturais Consolidadas na Fase 2
+
+1. **D-03 (Horário de avisos de boleto):** `aviso_sem_hora` do `perfil.md` (padrão `09:00`), ou 1h antes quando a hora-limite do boleto é anterior às `09:00`, seguido de 1 cobrança `+30 min` sem ciência (`RF-LEM-01/05`).
+2. **Rituais determinísticos por padrão (`USE_LLM_FOR_RITUALS=false`):** Briefing e check-in são montados sem custo de IA por padrão, preservando a flag opcional `USE_LLM_FOR_RITUALS=true` com fallback determinístico automático em falha ou teto de cota (`RNF-DIS-06`, `RNF-CUS-01`).
+3. **Telegram Webhook + Polling opcional (`TELEGRAM_MODE`):** `POST /webhook` com validação `hmac.compare_digest` (`RNF-SEG-01`) e resposta `< 2 s` (`RNF-CAN-04`) é o padrão de produção; `TELEGRAM_MODE=polling` reutiliza o mesmo `MessageProcessor` (whitelist, dedup 7 dias, rate limit 20/min e ordem serial) para testes locais no PC sem HTTPS público.
+4. **Áudio em memória (`RNF-PRI-04`):** Notas de voz `.ogg`/Opus baixadas do Telegram são processadas diretamente em memória (`AgentBrain.process_audio_bytes`), sem gravar arquivos temporários em disco e validando duração máxima de 2 min (`RNF-IA-04`).
+
+#### Módulos Entregues na Fase 2
+
+`app/logging_config.py`, `app/proactive/rules.py`, `app/proactive/rituals.py`, `app/proactive/scheduler.py`, `app/agent/shortcuts.py`, `app/adapters/channel.py`, `app/adapters/telegram.py`, `app/api/webhook.py`, `app/main.py`, expansões em `app/config.py`, `app/repositories/state_repo.py`, `app/agent/brain.py`, `app/agent/tools.py`, `app/agent/prompts.py` e suítes `tests/` (`test_rules.py`, `test_rituals.py`, `test_shortcuts.py`, `test_scheduler.py`, `test_channel.py`, `test_webhook.py`, `test_nfr_fase2.py`).

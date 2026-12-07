@@ -20,6 +20,7 @@ import re
 import shutil
 import sqlite3
 import time as time_mod
+from contextlib import closing
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -331,7 +332,7 @@ async def test_rnf_dad_04_trilha_append_only_sem_mensagem_crua_do_usuario(
     state = StateRepository(db_path)
 
     # Verifica schema: nenhuma coluna de mensagem crua do usuário em undo_log
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         cols = {row[1] for row in conn.execute("PRAGMA table_info(undo_log)").fetchall()}
     assert cols == {
         "id",
@@ -374,14 +375,14 @@ async def test_rnf_dad_04_trilha_append_only_sem_mensagem_crua_do_usuario(
     raw_user_text = "frase-secreta-do-usuario-nao-gravar-na-trilha"
     await brain.process_text(raw_user_text)
 
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         dump = str(conn.execute("SELECT * FROM undo_log").fetchall())
     assert raw_user_text not in dump
 
     # Desfazer restaura exatamente o conteúdo anterior e mantém registro append-only com undone_at
     undo_res = await brain.toolkit.desfazer_ultima_acao()
     assert undo_res["status"] == "ok"
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         total, undone = conn.execute(
             "SELECT COUNT(*), COUNT(undone_at) FROM undo_log"
         ).fetchone()
@@ -477,7 +478,7 @@ def test_rnf_conf_sqlite_wal_foreign_keys_e_rollback_em_erro(tmp_path: Path) -> 
             raise RuntimeError("falha transacional")
 
     assert repo.get_recent_messages() == []
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         assert conn.execute("PRAGMA integrity_check;").fetchone()[0] == "ok"
 
 
@@ -679,7 +680,7 @@ async def test_rnf_imp_02_03_iso8601_com_offset_e_simulacao_sem_credenciais(tmp_
     state.append_message("user", "oi", now=FIXED_NOW)
 
     # Todos os timestamps persistidos em todas as tabelas carregam offset ISO-8601 explícito
-    with sqlite3.connect(settings.sqlite_path) as conn:
+    with closing(sqlite3.connect(settings.sqlite_path)) as conn:
         timestamps = [
             conn.execute("SELECT created_at FROM undo_log LIMIT 1").fetchone()[0],
             conn.execute("SELECT until_at FROM snooze_until LIMIT 1").fetchone()[0],
@@ -746,7 +747,7 @@ def test_rnf_imp_02_troca_horario_de_verao_e_zero_offset_hardcoded(tmp_path: Pat
     state = StateRepository(db_path)
     state.set_snooze("dst001", dt_pre, now=dt_pre)
     state.set_snooze("dst002", dt_post, now=dt_post)
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         rows = dict(conn.execute("SELECT block_id, until_at FROM snooze_until").fetchall())
     assert rows["dst001"].endswith("-03:00")
     assert rows["dst002"].endswith("-02:00")

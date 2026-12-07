@@ -390,11 +390,11 @@
 ## 9. Canal e integração (CAN)
 
 #### RNF-CAN-01 — Estabilidade da sessão (portão da Fase 0)
-**Prioridade:** Must · **Fase:** 0
+**Prioridade:** Must · **Fase:** 0 *(Resolvido via escolha da Telegram Bot API oficial como canal primário)*
 
 - **Requisito:** antes de integrar o canal definitivo (Fase 2), comprovar que ele se mantém estável.
-- **Meta (inicial):** **7 dias seguidos** com pelo menos 1 mensagem proativa por dia, **100% entregues** e **sem queda de sessão**. Se houver queda, um **plano de fallback** aprovado.
-- **Verificação:** relatório da Fase 0 com as mensagens enviadas, entregues e as quedas ocorridas. A Fase 0 roda **em paralelo** à Fase 1, mas é o portão para a Fase 2.
+- **Decisão fechada:** adotado **Telegram Bot API oficial** como canal primário (API oficial estável, sem sessão por QR code, leve sem Docker no PC local). O portão de **7 dias seguidos** na Evolution API volta a ser obrigatório apenas se o usuário optar futuramente por ativar WhatsApp via `adapters/channel.py`.
+- **Verificação:** smoke test de envio/recebimento na Telegram Bot API (e relatório de 7 dias se WhatsApp vier a ser ativado).
 
 #### RNF-CAN-02 — Ritmo de envio
 **Prioridade:** Must · **Fase:** 2
@@ -550,8 +550,8 @@
 #### RNF-IMP-04 — Sincronização do vault
 **Prioridade:** Must · **Fase:** 2
 
-- **Requisito:** existe **um único mecanismo** de sincronização entre o servidor e o Obsidian (Syncthing, git ou Obsidian Sync), escolhido e documentado **antes da Fase 2**.
-- **Meta:** a latência esperada de sincronização está documentada. A detecção de arquivos conflitantes (RF-INT-01) está ativa. O agente só grava dentro do vault.
+- **Requisito:** existe **um único mecanismo** de sincronização entre o servidor e o Obsidian: **Syncthing** *(definido antes da Fase 2 — fecha `N-03`)*.
+- **Meta:** latência esperada documentada (segundos em rede ativa; reconciliação ao reconectar dispositivos offline). A detecção de arquivos `*.sync-conflict*` (RF-INT-01) está ativa. O agente só grava dentro do vault.
 - **Verificação:** editar o mesmo arquivo nos dois lados e conferir a detecção do conflito.
 
 #### RNF-IMP-05 — Atualização sem perda
@@ -599,7 +599,7 @@ Pontos que precisam ser definidos para fechar os valores "iniciais" acima.
 | :-: | :--- | :--- | :--- |
 | **N-01** | Teto mensal de custo (servidor + IA) | RNF-CUS-01 | A definir pelo usuário. |
 | **N-02** | Provedor, plano e versão fixa do modelo de IA | RNF-PRI-02, RNF-IA-05 | Plano cujos termos vedem treinamento com os dados enviados. |
-| **N-03** | Mecanismo de sincronização do vault | RNF-IMP-04 | Syncthing, git ou Obsidian Sync: decidir antes da Fase 2. |
+| **N-03** | Mecanismo de sincronização do vault | RNF-IMP-04 | **Fechada:** Syncthing (latência de segundos, versionamento embutido e compatível com detecção `*.sync-conflict*`). |
 | **N-04** | Servidor e destino do backup (fora do mesmo disco/servidor) | RNF-IMP-01, RNF-DAD-03 | A definir após a Fase 0. |
 | **N-05** | Serviço de heartbeat e canal de aviso independente do WhatsApp | RNF-OBS-02 | healthchecks.io ou ntfy. |
 | **N-06** | Metas de disponibilidade, RPO e RTO | RNF-DIS-01, RNF-DAD-03 | 99% ao mês; RPO ≤ 24 h; RTO ≤ 1 h. |

@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-4-hydrogen"
 
     # Canal ativo (Fase 2+)
-    active_channel: str = "whatsapp"
+    active_channel: str = "telegram"
 
     # Segurança / Whitelist (Fase 2+)
     allowed_user_phone: str | None = None

@@ -104,8 +104,9 @@ Guia enxuto e vivo de verificação por fase, pensado tanto para humanos quanto 
 | **Áudio `.ogg` (Opus) pt-BR** | Áudio `.ogg` (`libopus`, 16kHz, mono, 24kbps — padrão WhatsApp): *"O que eu tenho na minha agenda essa semana?"* | `200 OK` nativo + `listar_itens(periodo="semana")` + resumo do entendimento (`RF-CON-02`). **Decisão fechada:** Fase 2 **não** precisará de `ffmpeg` no Docker. |
 | **Escrita + `/undo` no CLI** | `"Anota consulta oftalmologista na sexta-feira dia 11 de dezembro as 14h"` → `/agenda` → `/undo` → `/agenda` | Eco exato (`RF-ITM-04`), escrita atômica com `^block_id` (5 → 6 itens) e reversão limpa via `/undo` (6 → 5 itens). |
 
-### Fase 0 — Validação de Canal *(Pendente)*
-- [ ] Teste de 7 dias com 1 mensagem proativa/dia na Evolution API (versão Docker fixada) para decidir canal primário (WhatsApp vs. Telegram).
+### Fase 0 — Decisão de Canal — **Fechada em 2026-12-06**
+- [x] Canal primário definido como **Telegram Bot API oficial** (dispensa teste de 7 dias da Evolution API; WhatsApp permanece como adaptador opcional futuro via `adapters/channel.py`).
+- [x] Sincronização do vault definida como **Syncthing** (`RNF-IMP-04` / `N-03`).
 
 ### Fase 2 — Proatividade + Canal em Docker *(Pendente)*
 - [ ] Testes determinísticos de `rules.py` com relógio injetado: escadas por tipo, teto de 2 tentativas, janela de silêncio, catch-up consolidado (simulação de 2h de queda com 10 alertas → 1 mensagem) e ordem `enviar → registrar` (falha de envio não consome alerta).

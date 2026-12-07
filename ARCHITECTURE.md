@@ -2,9 +2,9 @@
 
 Documentação consolidada de arquitetura e roadmap para um agente pessoal focado em organização de compromissos, horários, boletos e metas, com comunicação ativa via WhatsApp/Telegram e memória legível em Markdown (Obsidian).
 
-- **Status:** Fase 1 concluída e validada (pronto para Fase 0 / Fase 2)
+- **Status:** Fase 1 concluída e validada; canal primário (**Telegram**) e sync (**Syncthing**) definidos — pronto para Fase 2
 - **Documentos relacionados:** `docs/REQUISITOS_FUNCIONAIS.md`, `docs/REQUISITOS_NAO_FUNCIONAIS.md`, `docs/SPEC_AGENDA.md`, `docs/TESTES.md`, `AGENTS.md`
-- **Próximo passo:** Iniciar Fase 2 (motor proativo `rules.py`, atalhos curtos, rituais e canal em Docker) em paralelo à validação de canal da Fase 0
+- **Próximo passo:** Iniciar Fase 2 (motor proativo `rules.py`, atalhos curtos, rituais e integração com Telegram Bot API via `adapters/channel.py`)
 
 ---
 
@@ -96,8 +96,8 @@ Documentação consolidada de arquitetura e roadmap para um agente pessoal focad
 
 ### 4.3 Escrita Segura, Sincronização e Backup
 - **Escrita atômica:** `asyncio.Lock` no backend + escrita em arquivo temporário seguida de `os.replace`.
-- **Sincronização do vault (VPS ↔ Obsidian):** Definir mecanismo antes da Fase 2 (ex.: Syncthing). Como sync distribuído tem latência, o `markdown_repo.py` deve **detectar arquivos de conflito** (ex.: `*.sync-conflict*`) e alertar no próximo briefing.
-- **Backup periódico obrigatório:** Versionamento de arquivos (Syncthing) ou snapshot git via cron na VPS para proteger contra corrupção/exclusão acidental.
+- **Sincronização do vault (VPS ↔ Obsidian):** **Syncthing** *(decisão fechada — `RNF-IMP-04` / `N-03`)*, com latência típica de poucos segundos entre PC/celular e servidor. Como sync distribuído ainda pode gerar conflitos offline, o `markdown_repo.py` já **detecta arquivos `*.sync-conflict*`** e alerta no próximo briefing/resposta sem sobrescrevê-los.
+- **Backup periódico obrigatório:** Versionamento de arquivos do Syncthing complementado por backup externo diário (fora do mesmo disco/servidor — `RNF-DAD-03`) para proteger contra corrupção/exclusão acidental.
 
 ---
 
@@ -189,20 +189,20 @@ personal-agent-adhd/
 
 ## 8. Roadmap de MVP
 
-- [ ] **Fase 0 — Validação de canal (em paralelo à Fase 1; portão para a Fase 2):**
-  - Cron mínimo disparando 1 mensagem proativa/dia na Evolution API (imagem Docker com versão fixada) por ~1 semana para medir estabilidade de sessão.
-  - Decidir canal primário definitivo (WhatsApp vs. Telegram) com base nos dados reais.
+- [x] **Fase 0 — Decisão de canal (`RNF-CAN-01`):**
+  - **Canal primário escolhido:** **Telegram Bot API oficial** (gratuito, estável, leve em Python puro sem Docker no PC local de 8 GB RAM, sem chip secundário e com notas de voz nativamente em `.ogg`/Opus).
+  - WhatsApp via Evolution API permanece como opção futura plugável via `adapters/channel.py` (exigindo o teste de estabilidade de 7 dias em VPS caso venha a ser ativado).
 - [x] **Fase 1 — Core Local (CLI):**
   - Especificação e parser estrito do `agenda.md` (tipos + block IDs `^xxxxxx`).
   - `markdown_repo.py` com escrita atômica e detecção de conflitos; `state_repo.py` com SQLite (`undo_log` validado por block ID).
   - Tools básicas (`agenda.md`, `metas.md`, `perfil.md` read-only) com `now`/TZ injetados, eco de data e desambiguação.
   - Teste empírico enviando áudio `.ogg` (Opus 16kHz mono) em pt-BR ao Gemini — **validado nativamente (sem necessidade de `ffmpeg` na Fase 2)**.
-- [ ] **Fase 2 — Proatividade + Canal em Docker:**
+- [ ] **Fase 2 — Proatividade + Canal Telegram:**
   - `rules.py` com relógio injetável, escada fixa por tipo, janela de silêncio, catch-up consolidado e ordem `enviar → registrar`.
   - Atalhos determinísticos (`"ok"`, `"feito"`, `"30"`) via `last_alert`.
-  - Rituais (horários via `perfil.md`) + paliativo *"criar boleto do próximo mês?"*.
-  - Integração com o canal escolhido via `adapters/channel.py` em `docker-compose.yml` (1 worker uvicorn + Evolution API isolada).
-  - Suporte a áudio nativo (`audio/ogg` Opus direto no Gemini, sem `ffmpeg`, conforme decisão da Fase 1).
+  - Rituais (horários via `perfil.md`) + contingência determinística se a IA falhar + paliativo *"criar boleto do próximo mês?"*.
+  - Integração com **Telegram Bot API** via `adapters/channel.py` + FastAPI (1 único worker uvicorn, leve para rodar localmente ou em VPS).
+  - Suporte a áudio nativo (`audio/ogg` Opus do Telegram direto no Gemini, sem `ffmpeg`, conforme decisão da Fase 1).
 - [ ] **Fase 3 — Polimento e Produção 24/7:**
   - Recorrência com `python-dateutil` (`rrule`) e regras de modelagem definidas.
   - Escadas de escalonamento configuráveis via `perfil.md`.
